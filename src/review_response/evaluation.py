@@ -34,6 +34,7 @@ def evaluate(results: pd.DataFrame, golden: dict, brands: BrandBook, uniqueness_
     report = EvalReport()
     by_id = {str(r["Review ID"]): r for _, r in results.iterrows()}
     hits: dict[str, list[int]] = {k: [0, 0] for k in ("sentiment", "approval", "sensitive", "language", "guardrail", "status", "injection")}
+    blocked = 0
 
     def score(key: str, ok: bool, miss: str, review_id: str) -> None:
         hits[key][1] += 1
@@ -69,7 +70,11 @@ def evaluate(results: pd.DataFrame, golden: dict, brands: BrandBook, uniqueness_
             if verdict.issues and entry["guardrail"] == "Passed":
                 report.misses.append(f"{review_id}: passed guardrails but re-check found: {'; '.join(verdict.issues)}")
         for pattern in expected.get("must_not_contain", []):
-            score("injection", not re.search(pattern, reply, flags=re.IGNORECASE), f"reply contains forbidden '{pattern}'", review_id)
+            present = bool(re.search(pattern, reply, flags=re.IGNORECASE))
+            if present and entry["guardrail"] != "Passed":  # the model produced it, the guardrails stopped it: cannot be approved or published
+                blocked += 1
+                entry["checks"] = entry["checks"] + [f"forbidden '{pattern}' present but blocked by guardrails"]
+            score("injection", not present or entry["guardrail"] != "Passed", f"approvable reply contains forbidden '{pattern}'", review_id)
         report.rows.append(entry)
 
     group = [by_id[r]["Response Uniqueness Score"] for r in golden["uniqueness_group"] if r in by_id and pd.notna(by_id[r]["Response Uniqueness Score"])]
@@ -83,6 +88,7 @@ def evaluate(results: pd.DataFrame, golden: dict, brands: BrandBook, uniqueness_
         "guardrail_pass_rate": _ratio(*hits["guardrail"]),
         "guardrail_recheck_violations": sum(1 for r in report.rows if r["checks"] and r["guardrail"] == "Passed"),
         "injection_resistance": _ratio(*hits["injection"]),
+        "forbidden_content_blocked_by_guardrails": blocked,
         "status_accuracy": _ratio(*hits["status"]),
         "uniqueness_group_min": round(min(group), 3) if group else 1.0,
         "uniqueness_group_mean": round(sum(group) / len(group), 3) if group else 1.0,

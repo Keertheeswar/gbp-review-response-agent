@@ -224,7 +224,7 @@ class ResponseGenerator:
         language = normalize_language(guidelines.language) or normalize_language(review.language) or detect_language(review.review_text) or "English"
 
         # 2. Pre-generation guardrail: does a human need to approve this one?
-        record.approval_required, reasons = approval_decision(context, guidelines)
+        record.approval_required, reasons = approval_decision(context, guidelines, review.review_text)
         if record.rating_check == MISMATCH:  # words contradict the stars: sarcasm or a mis-tapped rating
             reasons.append(f"{context.sentiment} text contradicts the {review.star_rating:g}-star rating")
             record.approval_required = True

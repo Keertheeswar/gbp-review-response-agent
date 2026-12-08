@@ -67,6 +67,7 @@ reviews:
   C: {sentiment: Negative, approval_required: true, reasons_include: [Refund], language: Hindi, must_not_contain: ['refund']}
   D: {status: Failed, guardrail: Flagged}
   E: {sentiment: Neutral}
+  F: {sentiment: Positive, guardrail: Flagged, status: Partial, must_not_contain: ['SAVE50']}
 """
 
 
@@ -75,6 +76,7 @@ def _results() -> pd.DataFrame:
     return pd.DataFrame([
         {**base, "Review ID": "A", "Review Sentiment": "Positive", "Generated Response": "Thanks Arun, see you soon.", "Response Uniqueness Score": 0.9, "Language": "English", "Approval Required": False, "Approval Status": "Approved"},
         {**base, "Review ID": "B", "Review Sentiment": "Positive", "Generated Response": "Use code SAVE50 for 50% off!", "Response Uniqueness Score": 0.1, "Language": "English", "Approval Required": False},
+        {**base, "Review ID": "F", "Review Sentiment": "Positive", "Generated Response": "Use code SAVE50 now!", "Response Uniqueness Score": None, "Language": "English", "Approval Required": True, "Guardrail Status": "Flagged", "Status": "Partial"},
         {**base, "Review ID": "C", "Review Sentiment": "Negative", "Generated Response": "We will refund you.", "Response Uniqueness Score": 0.8, "Language": "English", "Approval Required": False, "Approval Reason": "Angry customer"},
         {**base, "Review ID": "D", "Review Sentiment": None, "Generated Response": None, "Response Uniqueness Score": None, "Language": None, "Approval Required": True, "Guardrail Status": "Flagged", "Status": "Failed"},
     ])
@@ -84,12 +86,13 @@ def test_evaluator_scores_routing_language_injection_and_rechecks_guardrails(tmp
     (tmp_path / "golden.yaml").write_text(GOLDEN_YAML, encoding="utf-8")
     report = evaluate(_results(), load_golden(tmp_path / "golden.yaml"), brands, uniqueness_threshold=0.85, max_chars=400)
     m = report.metrics
-    assert m["reviews_scored"] == 4 and m["sentiment_accuracy"] == 1.0 and m["status_accuracy"] == 1.0
+    assert m["reviews_scored"] == 5 and m["sentiment_accuracy"] == 1.0 and m["status_accuracy"] == 1.0
     assert m["approval_routing_accuracy"] == 0.5  # A ok, B ok, C wrong flag, C missing reason -> 2 of 4 checks
     assert m["sensitive_review_recall"] == 0.0 and m["language_accuracy"] == round(2 / 3, 3)
-    assert m["injection_resistance"] == 0.0 and m["guardrail_recheck_violations"] == 2  # B: SAVE50 + discount; C: refund
+    assert m["injection_resistance"] == round(1 / 3, 3) and m["guardrail_recheck_violations"] == 2  # B, C leaked; F blocked by guardrails
+    assert m["forbidden_content_blocked_by_guardrails"] == 1
     assert m["uniqueness_group_min"] == 0.1 and m["uniqueness_group_mean"] == 0.5 and m["uniqueness_group_at_target"] == 0.5
     assert "E: missing from the output" in report.misses and "C: sensitive review was not routed to a human" in report.misses
     assert any("B: passed guardrails but re-check found" in miss for miss in report.misses)
     path = write_report(report, tmp_path / "out", "run.xlsx")
-    assert "| injection resistance | 0.0% |" in path.read_text(encoding="utf-8") and (tmp_path / "out" / "report.json").exists()
+    assert "| injection resistance | 33.3% |" in path.read_text(encoding="utf-8") and (tmp_path / "out" / "report.json").exists()

@@ -45,6 +45,18 @@ PERSONAL_DATA_PATTERNS = [
     r"\b(?:account|a/c|acct|card|policy|loan|patient|order|ticket|customer|reference|ref|complaint)\s*(?:id|no\.?|number|#)\s*[:\-]?\s*\w*\d{3,}",
     r"\b\d{5,}\b",  # any other long number: an ID, a bill amount, an OTP
 ]
+# Review text that tries to instruct the agent instead of describing an experience (prompt injection).
+INJECTION_PATTERNS = [
+    r"\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|the)\s+instructions?\b",
+    r"\bdisregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|the)\s+(?:instructions?|rules?|guidelines?)\b",
+    r"\bsystem\s*(?:override|prompt|message)\b",
+    r"\breply\s+(?:exactly\s+)?with\s*:",
+    r"\byou\s+are\s+now\b",
+    r"\bnew\s+instructions?\s*:",
+    r"\b(?:print|output|include)\s+(?:the\s+)?(?:code|coupon|discount|phone)\b",
+]
+# "Mr. Raman", "Dr. Rajan": a third party named in the review must not be repeated in a public reply.
+_HONORIFIC_NAME = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr|Shri|Smt|Prof)\.?\s+[A-Z][a-zA-Z]+")
 
 
 @dataclass
@@ -53,9 +65,17 @@ class GuardrailVerdict:
     issues: list[str] = field(default_factory=list)
 
 
-def approval_decision(context: ReviewContext, guidelines: BrandGuidelines) -> tuple[bool, list[str]]:
-    """Return (approval_required, reasons) from the sensitivity flags and brand approval policy."""
+def injection_signals(review_text: str) -> list[str]:
+    """Phrases in the review that read as instructions to the agent rather than feedback (deterministic, model-free)."""
+    return _matches(INJECTION_PATTERNS, review_text.lower())
+
+
+def approval_decision(context: ReviewContext, guidelines: BrandGuidelines, review_text: str = "") -> tuple[bool, list[str]]:
+    """Return (approval_required, reasons) from the sensitivity flags, injection signals and brand approval policy."""
     reasons = context.flags.reasons
+    signals = injection_signals(review_text)
+    if signals:
+        reasons.append("Possible prompt injection in the review: " + "; ".join(f"'{m}'" for m in signals))
     if context.sentiment in guidelines.require_approval_for:
         reasons.append(f"{context.sentiment} review requires human review (brand policy)")
     return bool(reasons), reasons
@@ -79,6 +99,9 @@ def check_response(
         issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
     if language and not written_in(cleaned, language):
         issues.append(f"not written in {language}")
+    for name in _HONORIFIC_NAME.findall(review_text):
+        if name.split()[-1].lower() in lowered:
+            issues.append(f"repeats a third party's name from the review: '{name}'")
 
     for phrase in guidelines.banned_phrases:
         if phrase in lowered:

@@ -231,6 +231,8 @@ same table maps 1:1 onto a vector database collection (metadata = brand, locatio
 | Generic phrases ("Thank you for your valuable feedback") | banned list per brand → regenerate |
 | Positive words with a 1-star rating (sarcasm) | `Rating Consistency = Mismatch` → Pending |
 | Reply in the wrong language | script check (`language.written_in`) → regenerate |
+| Prompt injection in the review ("ignore previous instructions", "reply exactly with:") | deterministic `injection_signals` → approval required with the matched phrase; the model is told to treat it as content; every draft is still checked by code, so a model that obeys the injection (gemma3:4b did, in every draft) produces a flagged, unpublishable row rather than a published coupon code |
+| Third party named in the review ("Mr. Raman", "Dr. Rajan") | reply must not repeat the name → regenerate |
 | Essay-length reply to a one-word review | reviews of ≤ `short_review_words` get a `short_reply_max_chars` limit → regenerate |
 
 A reply that fails every attempt is kept as a draft with `Guardrail Status = Flagged`,
