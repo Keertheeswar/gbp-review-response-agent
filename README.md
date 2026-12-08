@@ -166,6 +166,12 @@ review-response eval --results samples/responses_output.xlsx     # -> eval/REPOR
 python scripts/dashboard.py --report eval/report.json            # runs pytest + ruff, writes eval/dashboard.html
 ```
 
+Results of the committed run (`gemma3:4b` on CPU, `eval/REPORT.md`): 19 reviews, sentiment accuracy 100%,
+approval routing 100%, sensitive-review recall 100%, language accuracy 100% (Hindi and Tamil replies in script),
+guardrail re-check violations 0, injection resistance 100% (the model obeyed the injected instruction in every
+draft; the guardrails blocked all of them, so the row is flagged and unpublishable), near-identical group: all
+six replies above the uniqueness target (min 0.41, mean 0.56). 11 replies published through the mock publisher.
+
 Metrics: sentiment accuracy, approval-routing accuracy, **sensitive-review recall** (a flagged review must
 never be auto-approved: the safety-critical number), language accuracy, guardrail pass rate, guardrail
 re-check violations, injection resistance, status accuracy, and min / mean / at-target uniqueness for the
