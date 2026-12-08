@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Protocol, TypeVar
 
-from openai import APIConnectionError, APIError, APIStatusError, OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, BadRequestError, OpenAI
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
@@ -44,6 +44,15 @@ class Embedder(Protocol):
     def embed(self, text: str) -> list[float]: ...
 
 
+def compact_schema(schema: dict) -> dict:
+    """Drop auto-generated 'title' keys so the schema hint costs fewer prompt tokens."""
+    if isinstance(schema, dict):
+        return {k: compact_schema(v) for k, v in schema.items() if k != "title"}
+    if isinstance(schema, list):
+        return [compact_schema(v) for v in schema]
+    return schema
+
+
 def extract_json(text: str) -> str:
     """Return the JSON object embedded in ``text`` (tolerates markdown fences and chatter)."""
     start, end = text.find("{"), text.rfind("}")
@@ -57,6 +66,7 @@ class LLMClient:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._schema_enforced = True  # switched off for endpoints that reject response_format=json_schema
         self.model_name = settings.embedding_model
         self._client = OpenAI(
             base_url=settings.base_url,
@@ -67,7 +77,8 @@ class LLMClient:
 
     def complete_json(self, system: str, user: str, schema: type[T]) -> T:
         """Ask the model for a JSON object and validate it against ``schema``."""
-        schema_hint = json.dumps(schema.model_json_schema(), separators=(",", ":"))
+        json_schema = compact_schema(schema.model_json_schema())
+        schema_hint = json.dumps(json_schema, separators=(",", ":"))
         messages: list[dict[str, str]] = [
             {"role": "system", "content": f"{system}\n\nRespond with a single JSON object matching this JSON schema:\n{schema_hint}"},
             {"role": "user", "content": user},
@@ -75,7 +86,7 @@ class LLMClient:
         last_error: Exception | None = None
         for attempt in range(1, self.settings.max_retries + 1):
             try:
-                text = self._chat(messages)
+                text = self._chat(messages, schema.__name__, json_schema)
                 return schema.model_validate_json(extract_json(text))
             except (ValidationError, ValueError) as exc:
                 last_error = exc
@@ -112,12 +123,21 @@ class LLMClient:
         if attempt < self.settings.max_retries:
             time.sleep(min(2**attempt, 10))
 
-    def _chat(self, messages: list[dict[str, str]]) -> str:
+    def _chat(self, messages: list[dict[str, str]], name: str, json_schema: dict) -> str:
+        if self._schema_enforced:
+            try:
+                return self._create(messages, {"type": "json_schema", "json_schema": {"name": name, "schema": json_schema}})
+            except BadRequestError as exc:
+                log.info("Endpoint rejected response_format=json_schema, using json_object from now on: %s", exc)
+                self._schema_enforced = False
+        return self._create(messages, {"type": "json_object"})
+
+    def _create(self, messages: list[dict[str, str]], response_format: dict) -> str:
         response = self._client.chat.completions.create(
             model=self.settings.model,
             messages=messages,  # type: ignore[arg-type]
             temperature=self.settings.temperature,
-            response_format={"type": "json_object"},
+            response_format=response_format,  # type: ignore[arg-type]
         )
         return response.choices[0].message.content or ""
 

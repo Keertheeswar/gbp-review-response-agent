@@ -2,11 +2,11 @@
 
 import httpx
 import pytest
-from openai import APIConnectionError, AuthenticationError, InternalServerError, RateLimitError
+from openai import APIConnectionError, AuthenticationError, BadRequestError, InternalServerError, RateLimitError
 from pydantic import BaseModel
 
 from review_response.config import Settings
-from review_response.llm import LLMClient, LLMError, extract_json, is_retryable
+from review_response.llm import LLMClient, LLMError, compact_schema, extract_json, is_retryable
 
 
 class Pong(BaseModel):
@@ -37,7 +37,7 @@ def test_retry_classification() -> None:
 
 def test_non_retryable_error_fails_immediately(client: LLMClient, monkeypatch) -> None:
     calls = []
-    monkeypatch.setattr(client, "_chat", lambda messages: calls.append(1) or _raise(_status_error(AuthenticationError, 401)))
+    monkeypatch.setattr(client, "_chat", lambda messages, *_: calls.append(1) or _raise(_status_error(AuthenticationError, 401)))
     with pytest.raises(LLMError, match="request rejected"):
         client.complete_json("sys", "user", Pong)
     assert len(calls) == 1
@@ -45,7 +45,7 @@ def test_non_retryable_error_fails_immediately(client: LLMClient, monkeypatch) -
 
 def test_transient_errors_are_retried_then_reported(client: LLMClient, monkeypatch) -> None:
     calls = []
-    monkeypatch.setattr(client, "_chat", lambda messages: calls.append(1) or _raise(_status_error(InternalServerError, 502)))
+    monkeypatch.setattr(client, "_chat", lambda messages, *_: calls.append(1) or _raise(_status_error(InternalServerError, 502)))
     with pytest.raises(LLMError, match="failed after 3 attempts"):
         client.complete_json("sys", "user", Pong)
     assert len(calls) == 3
@@ -68,7 +68,7 @@ def test_embedding_errors_follow_the_same_policy(client: LLMClient, monkeypatch)
 def test_invalid_json_is_corrected_on_retry(client: LLMClient, monkeypatch) -> None:
     replies = iter(["not json at all", '```json\n{"ok": "maybe"}\n```', '{"ok": true}'])
     seen_messages = []
-    monkeypatch.setattr(client, "_chat", lambda messages: seen_messages.append(list(messages)) or next(replies))
+    monkeypatch.setattr(client, "_chat", lambda messages, *_: seen_messages.append(list(messages)) or next(replies))
     assert client.complete_json("sys", "user", Pong).ok is True
     assert len(seen_messages) == 3 and "not valid" in seen_messages[-1][-1]["content"]
 
@@ -82,3 +82,31 @@ def test_extract_json_tolerates_chatter() -> None:
 def test_settings_validation() -> None:
     with pytest.raises(ValueError, match="LLM_MAX_RETRIES"):
         Settings(max_retries=0)
+
+
+def test_schema_enforcement_is_requested_then_falls_back_when_rejected(client: LLMClient, monkeypatch) -> None:
+    formats = []
+
+    def create(messages, response_format):
+        formats.append(response_format["type"])
+        if response_format["type"] == "json_schema":
+            raise _status_error(BadRequestError, 400)
+        return '{"ok": true}'
+
+    monkeypatch.setattr(client, "_create", create)
+    assert client.complete_json("sys", "user", Pong).ok is True
+    assert client.complete_json("sys", "user", Pong).ok is True
+    assert formats == ["json_schema", "json_object", "json_object"]  # fallback remembered for the session
+
+
+def test_schema_enforcement_passes_the_model_schema(client: LLMClient, monkeypatch) -> None:
+    seen = []
+    monkeypatch.setattr(client, "_create", lambda messages, response_format: seen.append(response_format) or '{"ok": true}')
+    client.complete_json("sys", "user", Pong)
+    assert seen[0]["type"] == "json_schema" and seen[0]["json_schema"]["name"] == "Pong"
+    assert seen[0]["json_schema"]["schema"]["properties"] == {"ok": {"type": "boolean"}}  # titles stripped
+
+
+def test_compact_schema_strips_titles_only() -> None:
+    schema = {"title": "X", "properties": {"a": {"title": "A", "type": "string", "description": "keep"}}, "items": [{"title": "t"}]}
+    assert compact_schema(schema) == {"properties": {"a": {"type": "string", "description": "keep"}}, "items": [{}]}
