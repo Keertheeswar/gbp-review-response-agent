@@ -1,5 +1,7 @@
 """LLM client behaviour with simulated API responses (no network)."""
 
+import json
+
 import httpx
 import pytest
 from openai import APIConnectionError, AuthenticationError, BadRequestError, InternalServerError, RateLimitError
@@ -131,3 +133,11 @@ def test_default_json_mode_is_json_object_with_a_token_cap(monkeypatch) -> None:
         Settings(json_mode="grammar")
     with pytest.raises(ValueError):
         Settings(max_tokens=0)
+
+
+def test_extract_json_repairs_typographic_quotes_used_as_delimiters() -> None:
+    broken = '{"response": "We’re glad you came, Arun.", "contextual_relevance": 1.0, "reasoning": "Warm and specific.”}'
+    assert json.loads(extract_json(broken))["reasoning"] == "Warm and specific."
+    nested = '{“a”: “x”, "b": "He said “hi” to us", "c": [“y”]}'
+    assert json.loads(extract_json(nested)) == {"a": "x", "b": "He said “hi” to us", "c": ["y"]}
+    assert extract_json('{"a": "already fine”"}') == '{"a": "already fine”"}'  # valid JSON is returned untouched

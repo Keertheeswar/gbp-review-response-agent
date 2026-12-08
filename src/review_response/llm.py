@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Protocol, TypeVar
 
@@ -55,12 +56,25 @@ def compact_schema(schema: dict) -> dict:
     return schema
 
 
+_TYPOGRAPHIC_CLOSE = re.compile(r"[\u201c\u201d](?=\s*[,}\]:])")  # ” used as a closing delimiter
+_TYPOGRAPHIC_OPEN = re.compile(r"(?<=[{,:\[])(\s*)[\u201c\u201d]")  # “ used as an opening delimiter
+
+
 def extract_json(text: str) -> str:
-    """Return the JSON object embedded in ``text`` (tolerates markdown fences and chatter)."""
+    """Return the JSON object embedded in ``text`` (tolerates markdown fences, chatter and typographic quotes).
+
+    Some models (gemma3) close a JSON string with ” instead of ". Only quotes in delimiter positions are repaired,
+    so typographic quotes inside the reply text are left alone; the result is still validated by pydantic.
+    """
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end == -1 or end < start:
         raise ValueError("no JSON object found in model output")
-    return text[start : end + 1]
+    candidate = text[start : end + 1]
+    try:
+        json.loads(candidate)
+        return candidate
+    except ValueError:
+        return _TYPOGRAPHIC_OPEN.sub(r'\1"', _TYPOGRAPHIC_CLOSE.sub('"', candidate))
 
 
 class LLMClient:
