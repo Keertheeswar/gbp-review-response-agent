@@ -44,7 +44,12 @@ class _Candidate:
     text: str
     relevance: float
     embedding: list[float]
-    similarity: float  # highest cosine similarity to any previous reply of the store/brand
+    similarity: float  # highest combined similarity to any previous reply of the store/brand
+    opener_reused: bool = False  # starts with the same words as a previous reply
+
+    @property
+    def rank(self) -> tuple[bool, float]:
+        return (self.opener_reused, self.similarity)  # lower is better
 
 
 @dataclass
@@ -173,7 +178,7 @@ class ResponseGenerator:
                 GeneratedResponse,
             )
             outcome.last_text = draft.response.strip()
-            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language, used_openers)
+            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language)
             if not verdict.passed:
                 outcome.last_issues = verdict.issues
                 feedback = "; ".join(verdict.issues)
@@ -184,17 +189,23 @@ class ResponseGenerator:
             match = self.history.most_similar(embedding, outcome.last_text, review.brand_name, review.location_id, exclude_review_id=review.review_id,
                                               lexical_weight=self.config.lexical_weight, ignore_phrases=(guidelines.sign_off, review.business_name))
             similarity = match.similarity if match else 0.0
-            candidate = _Candidate(outcome.last_text, draft.contextual_relevance, embedding, similarity)
-            if outcome.best is None or candidate.similarity < outcome.best.similarity:
+            candidate = _Candidate(outcome.last_text, draft.contextual_relevance, embedding, similarity, opener(outcome.last_text) in used_openers)
+            if outcome.best is None or candidate.rank < outcome.best.rank:
                 outcome.best = candidate
             outcome.last_issues = []
-            if match is None or similarity <= self.config.uniqueness_threshold:
+            too_similar = match is not None and similarity > self.config.uniqueness_threshold
+            if not too_similar and not candidate.opener_reused:
                 break
-            log.info("Review %s attempt %s too similar (%.2f: meaning %.2f, wording %.2f) to %s reply %s",
-                     review.review_id, attempt, similarity, match.cosine, match.lexical, match.scope, match.review_id)
-            avoid.append(match.response)
-            feedback = (f"too similar to an existing reply (similarity {similarity:.2f}, threshold {self.config.uniqueness_threshold}; "
-                        f"shared wording {match.lexical:.0%}): use different phrases, not just different words")
+            problems = []
+            if too_similar:
+                log.info("Review %s attempt %s too similar (%.2f: meaning %.2f, wording %.2f) to %s reply %s",
+                         review.review_id, attempt, similarity, match.cosine, match.lexical, match.scope, match.review_id)
+                avoid.append(match.response)
+                problems.append(f"too similar to an existing reply (similarity {similarity:.2f}, threshold {self.config.uniqueness_threshold}; "
+                                f"shared wording {match.lexical:.0%}): use different phrases, not just different words")
+            if candidate.opener_reused:
+                problems.append(f"starts like a previous reply: '{opener(outcome.last_text)}'; choose a different opening")
+            feedback = "; ".join(problems)
         return outcome
 
     def _at_risk_replies(self, review: ReviewRow, exclude: set[str]) -> list[str]:
@@ -241,7 +252,7 @@ class ResponseGenerator:
         if best is None:  # every draft failed a guardrail: keep the last draft for a human to edit, never auto-approve
             record.response, record.language = drafting.last_text, language
             record.guardrail_status, record.guardrail_notes = "Flagged", "All drafts failed guardrails: " + "; ".join(drafting.last_issues)
-            record.approval_required, record.approval_reason = True, record.guardrail_notes
+            record.approval_required, record.approval_reason = True, "; ".join(filter(None, [record.approval_reason, record.guardrail_notes]))
             record.status, record.error = "Partial", record.guardrail_notes
             return
 
@@ -250,6 +261,9 @@ class ResponseGenerator:
         record.uniqueness_score, record.contextual_relevance = round(1 - best.similarity, 4), best.relevance
         if best.similarity > self.config.uniqueness_threshold:
             notes.append(f"Uniqueness {record.uniqueness_score:.2f} still below target after {record.attempts} attempts")
+            record.approval_required = True
+        if best.opener_reused:
+            notes.append(f"Opens like a previous reply ('{opener(best.text)}') after {record.attempts} attempts")
             record.approval_required = True
         if sensitive:
             notes.append("Sensitive scenario: " + "; ".join(context.flags.reasons))

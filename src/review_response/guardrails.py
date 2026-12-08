@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .brands import BrandGuidelines
@@ -81,9 +80,7 @@ def approval_decision(context: ReviewContext, guidelines: BrandGuidelines, revie
     return bool(reasons), reasons
 
 
-def check_response(
-    text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "", language: str = "", used_openers: Iterable[str] = ()
-) -> GuardrailVerdict:
+def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "", language: str = "") -> GuardrailVerdict:
     """Validate a generated reply against the brand rules and the non-negotiable guardrails."""
     issues: list[str] = []
     cleaned = text.strip()
@@ -93,8 +90,6 @@ def check_response(
         return GuardrailVerdict(False, ["empty response"])
     if _echoes(lowered, review_text):
         issues.append("copies the customer's review instead of replying to it")
-    if opener(cleaned) in set(used_openers):
-        issues.append(f"starts like a previous reply: '{opener(cleaned)}'")
     if len(cleaned) > max_chars:
         issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
     if language and not written_in(cleaned, language):

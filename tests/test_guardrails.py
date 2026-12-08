@@ -78,10 +78,10 @@ def test_injected_promo_codes_and_percent_offers_are_rejected() -> None:
     assert check_response("Our dress code is casual and 50 guests fit comfortably.", GUIDELINES, 400).passed
 
 
-def test_reply_that_opens_like_a_previous_reply_is_rejected() -> None:
-    used = ["great to hear", "thank you meena"]
-    assert "starts like a previous reply: 'great to hear'" in check_response("Great to hear you liked it!", GUIDELINES, 400, used_openers=used).issues
-    assert check_response("Lovely to hear you liked it!", GUIDELINES, 400, used_openers=used).passed
+def test_opener_normalises_the_first_words() -> None:
+    from review_response.guardrails import opener
+
+    assert opener("We’re so sorry, Deepak!") == "we re so" and opener("Hi") == "hi" and opener("") == ""
 
 
 def test_prompt_injection_in_the_review_forces_approval() -> None:
