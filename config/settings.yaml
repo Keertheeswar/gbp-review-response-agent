@@ -1,0 +1,19 @@
+# Pipeline behaviour. All values are optional; defaults are in src/review_response/config.py.
+
+# A new response is regenerated when its cosine similarity to ANY previous response for the same store
+# or the same brand exceeds this value (0..1). Higher = stricter uniqueness requirement is relaxed.
+uniqueness_threshold: 0.85
+
+# Extra generation attempts allowed when a response is too similar or fails a guardrail check.
+max_regenerations: 3
+
+# How many recent previous responses (per scope: this store, other stores of the brand) are shown
+# to the model so it can deliberately vary wording and structure.
+history_recent_per_scope: 5
+
+# Sentiments that may be auto-approved when no guardrail flag is raised. Everything else waits for
+# human approval. Brands can further restrict this in brands.yaml (approval.require_for_sentiments).
+auto_approve_sentiments: [Positive, Neutral]
+
+# Hard length limit for a reply (GBP allows up to 4096 characters; short replies read better).
+max_response_chars: 700

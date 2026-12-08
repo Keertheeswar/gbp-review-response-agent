@@ -1,0 +1,81 @@
+"""Guardrails: decide when a human must approve, and reject replies that break the rules."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .brands import BrandGuidelines
+from .schemas import ReviewContext
+
+# Replies must never promise money, goods or outcomes the agent is not authorised to give.
+PROMISE_PATTERNS = [
+    r"\brefund(?:s|ed|ing)?\b",
+    r"\breimburs\w*",
+    r"\bcompensat\w*",
+    r"\b(?:full|partial)\s+credit\b",
+    r"\bfree\s+(?:of\s+charge|meal|replacement|service|pizza|product|visit|consultation)\b",
+    r"\b(?:discount|voucher|coupon|cashback|waiver|waive)\w*",
+    r"\bguarantee\w*",
+    r"\bwe\s+(?:will|shall|promise\s+to)\s+(?:replace|refund|fix|repair|reverse|waive|credit)\b",
+    r"\bwill\s+(?:definitely|surely|certainly)\s+(?:be\s+)?(?:resolved|fixed|replaced|refunded)\b",
+]
+# Replies must never argue or blame the customer.
+ARGUMENTATIVE_PATTERNS = [
+    r"\byou\s+are\s+(?:wrong|mistaken|lying)\b",
+    r"\bthat(?:'s|\s+is)\s+not\s+true\b",
+    r"\bwe\s+disagree\b",
+    r"\bnot\s+our\s+fault\b",
+    r"\byour\s+(?:own\s+)?fault\b",
+    r"\byou\s+should\s+have\b",
+    r"\bno\s+one\s+else\s+(?:has\s+)?complain\w*",
+]
+# Replies must never expose contact details or identifiers (confidential information).
+PERSONAL_DATA_PATTERNS = [
+    r"\+?\d[\d\s\-()]{8,}\d",  # phone-like
+    r"[\w.+-]+@[\w-]+\.[\w.]+",  # email
+    r"\b(?:account|a/c|acct|card|policy|loan)\s*(?:no\.?|number|#)\s*[:\-]?\s*\w*\d{4,}",
+]
+
+
+@dataclass
+class GuardrailVerdict:
+    passed: bool
+    issues: list[str] = field(default_factory=list)
+
+
+def approval_decision(context: ReviewContext, guidelines: BrandGuidelines) -> tuple[bool, list[str]]:
+    """Return (approval_required, reasons) from the sensitivity flags and brand approval policy."""
+    reasons = context.flags.reasons
+    if context.sentiment in guidelines.require_approval_for:
+        reasons.append(f"{context.sentiment} review requires human review (brand policy)")
+    return bool(reasons), reasons
+
+
+def check_response(text: str, guidelines: BrandGuidelines, max_chars: int) -> GuardrailVerdict:
+    """Validate a generated reply against the brand rules and the non-negotiable guardrails."""
+    issues: list[str] = []
+    cleaned = text.strip()
+    lowered = cleaned.lower()
+
+    if not cleaned:
+        return GuardrailVerdict(False, ["empty response"])
+    if len(cleaned) > max_chars:
+        issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
+
+    for phrase in guidelines.banned_phrases:
+        if phrase in lowered:
+            issues.append(f"contains banned generic phrase: '{phrase}'")
+    issues += [f"promises or offers compensation: '{m}'" for m in _matches(PROMISE_PATTERNS, lowered)]
+    issues += [f"argues with the customer: '{m}'" for m in _matches(ARGUMENTATIVE_PATTERNS, lowered)]
+    issues += [f"contains contact details or identifiers: '{m}'" for m in _matches(PERSONAL_DATA_PATTERNS, cleaned)]
+    return GuardrailVerdict(not issues, issues)
+
+
+def _matches(patterns: list[str], text: str) -> list[str]:
+    found: list[str] = []
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if match:
+            found.append(match.group(0).strip())
+    return found

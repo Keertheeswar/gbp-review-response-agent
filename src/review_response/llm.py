@@ -1,0 +1,112 @@
+"""Minimal LLM client: validated JSON completions and text embeddings.
+
+Works with any OpenAI-compatible endpoint: Ollama (default), OpenAI, Groq, Gemini, etc.
+The model is asked for a JSON object; the reply is parsed and validated against the requested
+pydantic schema. Invalid replies are sent back to the model with the validation error so it can
+correct itself, up to ``max_retries`` times.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Protocol, TypeVar
+
+from openai import APIConnectionError, APIError, OpenAI
+from pydantic import BaseModel, ValidationError
+
+from .config import Settings
+
+log = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class LLMError(RuntimeError):
+    """Raised when the model could not produce a valid response after all retries."""
+
+
+class JsonLLM(Protocol):
+    def complete_json(self, system: str, user: str, schema: type[T]) -> T: ...
+
+
+class Embedder(Protocol):
+    def embed(self, text: str) -> list[float]: ...
+
+
+def extract_json(text: str) -> str:
+    """Return the JSON object embedded in ``text`` (tolerates markdown fences and chatter)."""
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        raise ValueError("no JSON object found in model output")
+    return text[start : end + 1]
+
+
+class LLMClient:
+    """Thin wrapper over the OpenAI SDK: schema-validated chat completions plus embeddings."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._client = OpenAI(
+            base_url=settings.base_url,
+            api_key=settings.api_key,
+            timeout=settings.timeout_seconds,
+            max_retries=0,  # retries are handled here so JSON errors and API errors share one loop
+        )
+
+    def complete_json(self, system: str, user: str, schema: type[T]) -> T:
+        """Ask the model for a JSON object and validate it against ``schema``."""
+        schema_hint = json.dumps(schema.model_json_schema(), separators=(",", ":"))
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": f"{system}\n\nRespond with a single JSON object matching this JSON schema:\n{schema_hint}"},
+            {"role": "user", "content": user},
+        ]
+        last_error: Exception | None = None
+        for attempt in range(1, self.settings.max_retries + 1):
+            try:
+                text = self._chat(messages)
+                return schema.model_validate_json(extract_json(text))
+            except (ValidationError, ValueError) as exc:
+                last_error = exc
+                log.warning("Invalid JSON from model (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
+                messages += [
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": f"That was not valid. Error: {exc}\nReturn only the corrected JSON object."},
+                ]
+            except (APIError, APIConnectionError) as exc:
+                last_error = exc
+                log.warning("LLM API error (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
+                time.sleep(min(2**attempt, 10))
+        raise LLMError(f"model '{self.settings.model}' failed after {self.settings.max_retries} attempts: {last_error}") from last_error
+
+    def embed(self, text: str) -> list[float]:
+        """Embed ``text`` with the configured embedding model."""
+        last_error: Exception | None = None
+        for attempt in range(1, self.settings.max_retries + 1):
+            try:
+                result = self._client.embeddings.create(model=self.settings.embedding_model, input=text)
+                return list(result.data[0].embedding)
+            except (APIError, APIConnectionError) as exc:
+                last_error = exc
+                log.warning("Embedding API error (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
+                time.sleep(min(2**attempt, 10))
+        raise LLMError(f"embedding model '{self.settings.embedding_model}' failed: {last_error}") from last_error
+
+    def _chat(self, messages: list[dict[str, str]]) -> str:
+        response = self._client.chat.completions.create(
+            model=self.settings.model,
+            messages=messages,  # type: ignore[arg-type]
+            temperature=self.settings.temperature,
+            response_format={"type": "json_object"},
+        )
+        return response.choices[0].message.content or ""
+
+    def ping(self) -> None:
+        """Round-trip both the chat and the embedding model; raises on failure."""
+
+        class Pong(BaseModel):
+            ok: bool
+
+        self.complete_json("You are a health check.", 'Reply with {"ok": true}', Pong)
+        self.embed("health check")

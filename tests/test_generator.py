@@ -1,0 +1,135 @@
+from dataclasses import replace
+
+from conftest import make_context
+
+from review_response.schemas import GeneratedResponse, ReviewContext
+
+GOOD = "Priya, it was a pleasure having you at Spice Garden. Our kitchen team will be thrilled you noticed them."
+GOOD_2 = "Our Anna Nagar team is smiling after reading this. Come back soon for more home-style Chettinad flavours."
+GOOD_3 = "Nothing makes a cook happier than a guest who leaves content. See you again at Spice Garden."
+
+
+def test_positive_review_is_generated_and_auto_approved(make_generator, history, review) -> None:
+    generator, llm = make_generator(make_context("Positive"), [GOOD])
+    record = generator.generate(review)
+
+    assert record.status == "Success" and record.error == ""
+    assert record.response == GOOD and record.sentiment == "Positive" and record.language == "English"
+    assert record.uniqueness_score == 1.0  # empty history
+    assert record.guardrail_status == "Passed" and not record.approval_required
+    assert record.approval_status == "Approved" and record.publishing_status == "Pending"
+    assert record.rating_check == "Consistent" and record.attempts == 1
+    assert history.get("RV1").response == GOOD and len(history.get("RV1").embedding) == 64
+    assert [schema.__name__ for schema, _ in llm.prompts] == ["ReviewContext", "GeneratedResponse"]
+
+
+def test_duplicate_reply_is_regenerated_until_unique(make_generator, history, review) -> None:
+    generator, llm = make_generator(make_context("Positive"), [GOOD])
+    generator.generate(review)
+
+    generator, llm = make_generator(make_context("Positive"), [GOOD, GOOD, GOOD_2])
+    record = generator.generate(replace(review, review_id="RV2", review_text="Excellent"))
+    assert record.response == GOOD_2 and record.attempts == 3
+    assert record.uniqueness_score < 1.0 and record.guardrail_status == "Passed" and record.approval_status == "Approved"
+    # the regeneration prompt shows the store's previous reply and the rejected drafts
+    _, last_prompt = llm.prompts[-1]
+    assert "PREVIOUS REPLIES PUBLISHED BY THIS STORE" in last_prompt and GOOD in last_prompt
+    assert "TOO SIMILAR" in last_prompt and "too similar (cosine 1.00)" in last_prompt
+
+
+def test_similarity_is_checked_across_other_stores_of_the_brand(make_generator, history, review) -> None:
+    make_generator(make_context("Positive"), [GOOD])[0].generate(review)
+    other_store = replace(review, review_id="RV2", location_id="loc-velachery", business_name="Spice Garden - Velachery")
+    generator, llm = make_generator(make_context("Positive"), [GOOD, GOOD_3])
+    record = generator.generate(other_store)
+    assert record.response == GOOD_3 and record.attempts == 2
+    assert "PREVIOUS REPLIES FROM OTHER STORES OF THIS BRAND" in llm.prompts[1][1]
+
+
+def test_best_candidate_is_kept_when_uniqueness_target_is_never_met(make_generator, history, review) -> None:
+    make_generator(make_context("Positive"), [GOOD])[0].generate(review)
+    generator, _ = make_generator(make_context("Positive"), [GOOD, GOOD, GOOD])  # 1 + 2 regenerations, all identical
+    record = generator.generate(replace(review, review_id="RV2"))
+    assert record.status == "Success" and record.response == GOOD and record.attempts == 3
+    assert record.uniqueness_score == 0.0
+    assert record.approval_required and record.approval_status == "Pending"
+    assert record.guardrail_status == "Flagged" and "Uniqueness 0.00 still below target" in record.guardrail_notes
+
+
+def test_guardrail_failure_triggers_regeneration_with_feedback(make_generator, review) -> None:
+    bad = "Thank you for your valuable feedback. We will refund your money."
+    generator, llm = make_generator(make_context("Positive"), [bad, GOOD])
+    record = generator.generate(review)
+    assert record.response == GOOD and record.attempts == 2 and record.guardrail_status == "Passed"
+    _, retry_prompt = llm.prompts[-1]
+    assert "YOUR PREVIOUS DRAFT WAS REJECTED" in retry_prompt and "refund" in retry_prompt and "banned generic phrase" in retry_prompt
+
+
+def test_all_drafts_failing_guardrails_is_flagged_partial_and_never_auto_approved(make_generator, review) -> None:
+    bad = "We will refund you in full."
+    generator, _ = make_generator(make_context("Positive"), [bad, bad, bad])
+    record = generator.generate(review)
+    assert record.status == "Partial" and record.response == bad
+    assert record.guardrail_status == "Flagged" and record.approval_status == "Pending" and record.approval_required
+    assert "All drafts failed guardrails" in record.error and "refund" in record.error
+
+
+def test_negative_review_waits_for_human_approval(make_generator, review) -> None:
+    generator, _ = make_generator(make_context("Negative", angry_customer=True), [GOOD])
+    record = generator.generate(replace(review, review_text="Cold food, rude staff", star_rating=1))
+    assert record.sentiment == "Negative" and record.approval_status == "Pending" and record.approval_required
+    assert record.approval_reason == "Angry customer; Negative review requires human review (brand policy)"
+    assert record.guardrail_status == "Flagged" and "Sensitive scenario: Angry customer" in record.guardrail_notes
+
+
+def test_legal_refund_flags_force_review_even_when_positive(make_generator, review) -> None:
+    generator, _ = make_generator(make_context("Positive", legal_complaint=True, refund_request=True), [GOOD])
+    record = generator.generate(review)
+    assert record.approval_required and record.approval_status == "Pending"
+    assert "Legal complaint" in record.approval_reason and "Refund" in record.approval_reason
+
+
+def test_upstream_sentiment_overrides_model(make_generator, review) -> None:
+    generator, _ = make_generator(make_context("Positive"), [GOOD])
+    record = generator.generate(replace(review, sentiment="mixed", star_rating=3))
+    assert record.sentiment == "Mixed" and record.approval_status == "Pending"  # Mixed needs approval
+
+
+def test_rating_mismatch_requires_approval(make_generator, review) -> None:
+    generator, _ = make_generator(make_context("Positive"), [GOOD])
+    record = generator.generate(replace(review, review_text="Truly a five-star experience, loved waiting an hour.", star_rating=1))
+    assert record.rating_check == "Mismatch" and record.approval_required
+    assert "Positive text contradicts the 1-star rating" in record.approval_reason
+
+
+def test_star_only_review_is_answered_from_the_rating(make_generator, review) -> None:
+    generator, llm = make_generator(make_context("Negative"), [GOOD])  # context would be Negative, but the model is not called
+    record = generator.generate(replace(review, review_text="", star_rating=5))
+    assert record.status == "Success" and record.sentiment == "Positive" and record.approval_status == "Approved"
+    assert [schema.__name__ for schema, _ in llm.prompts] == ["GeneratedResponse"]
+    assert "(no written comment: the customer only left a star rating)" in llm.prompts[0][1]
+
+
+def test_empty_review_without_rating_fails_cleanly(make_generator, history, review) -> None:
+    generator, llm = make_generator(make_context("Positive"), [GOOD])
+    record = generator.generate(replace(review, review_text=" ", star_rating=None))
+    assert record.status == "Failed" and "empty" in record.error and llm.prompts == []
+    assert history.get("RV1").status == "Failed"
+
+
+def test_model_errors_are_recorded_not_raised(make_generator, history, review) -> None:
+    generator, _ = make_generator(make_context("Positive"), [])  # fake model has no drafts -> raises LLMError
+    record = generator.generate(review)
+    assert record.status == "Failed" and "ran out of scripted drafts" in record.error
+    assert record.approval_status == "Pending" and history.count() == 1
+
+
+def test_generate_many_makes_similar_reviews_get_different_replies(make_generator, review) -> None:
+    drafts = [GOOD, GOOD, GOOD_2, GOOD, GOOD_2, GOOD_3]  # the model keeps repeating itself; the engine forces variety
+    generator, _ = make_generator(make_context("Positive"), drafts)
+    reviews = [replace(review, review_id=f"RV{i}", review_text=t) for i, t in enumerate(["Good", "Excellent", "Nice Service"], 1)]
+    progress: list[str] = []
+    records = generator.generate_many(reviews, on_progress=lambda d, t, r: progress.append(f"{d}/{t}"))
+    assert [r.response for r in records] == [GOOD, GOOD_2, GOOD_3]
+    assert progress == ["1/3", "2/3", "3/3"]
+    assert all(r.approval_status == "Approved" for r in records)

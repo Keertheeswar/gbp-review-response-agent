@@ -1,0 +1,168 @@
+"""Command-line interface: generate → approve/reject → publish → export."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import typer
+
+from .brands import load_brands
+from .config import DEFAULT_BRANDS_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
+from .excel_io import read_approvals, read_reviews, write_results
+from .generator import ResponseGenerator
+from .history import ResponseHistory, ResponseRecord
+from .llm import LLMClient
+from .publisher import GBPPublisher, MockPublisher, Publisher, publish_approved
+
+app = typer.Typer(help="AI Intelligent Review Auto-Response Generation Agent", add_completion=False)
+
+ENV_OPTION = typer.Option(None, "--env-file", help=".env file with LLM_* / HISTORY_DB / GBP_ACCESS_TOKEN")
+DB_OPTION = typer.Option(None, "--db", help="SQLite history file (default: HISTORY_DB or data/history.db)")
+
+
+@app.callback()
+def _configure(verbose: bool = typer.Option(False, "--verbose", "-v", help="Show info/debug logs")) -> None:
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+
+
+def _history(settings: Settings, db: Path | None) -> ResponseHistory:
+    return ResponseHistory(db or settings.db_path)
+
+
+def _publisher(settings: Settings) -> Publisher:
+    return GBPPublisher(settings.gbp_access_token) if settings.gbp_access_token else MockPublisher()
+
+
+@app.command()
+def generate(
+    input: Path = typer.Option(..., "--input", "-i", exists=True, dir_okay=False, help="Input Excel with reviews"),
+    output: Path = typer.Option(..., "--output", "-o", dir_okay=False, help="Output Excel report"),
+    brands: Path = typer.Option(DEFAULT_BRANDS_PATH, "--brands", exists=True, help="Brand guidelines YAML"),
+    settings_file: Path = typer.Option(DEFAULT_SETTINGS_PATH, "--settings", help="Engine settings YAML"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Generate a unique, guardrail-checked reply for every review in INPUT."""
+    settings = Settings.from_env(env_file)
+    config = EngineConfig.load(settings_file)
+    llm = LLMClient(settings)
+    history = _history(settings, db)
+    generator = ResponseGenerator(llm, llm, history, load_brands(brands), config)
+    reviews = read_reviews(input)
+    typer.echo(f"Loaded {len(reviews)} review(s). Model: {settings.model}, embeddings: {settings.embedding_model} @ {settings.base_url}")
+    typer.echo(f"History: {history.count()} previous replies in {db or settings.db_path}. Uniqueness threshold: {config.uniqueness_threshold}")
+
+    def progress(done: int, total: int, r: ResponseRecord) -> None:
+        score = f"{r.uniqueness_score:.2f}" if r.uniqueness_score is not None else "-"
+        typer.echo(f"[{done}/{total}] {r.review_id}: {r.status} | {r.sentiment or '-'} | uniqueness {score} | guardrail {r.guardrail_status} | approval {r.approval_status}")
+
+    records = generator.generate_many(reviews, on_progress=progress)
+    write_results(records, output)
+    typer.echo(f"Done. Pending approval: {sum(r.approval_status == 'Pending' for r in records)}, auto-approved: {sum(r.approval_status == 'Approved' for r in records)}, failed: {sum(r.status == 'Failed' for r in records)} -> {output}")
+
+
+def _apply_decisions(decisions: dict[str, str], db: Path | None, env_file: Path | None) -> None:
+    history = _history(Settings.from_env(env_file), db)
+    for review_id, decision in decisions.items():
+        found = history.update(review_id, approval_status=decision)
+        typer.echo(f"{review_id}: {decision if found else 'not found in history'}")
+
+
+@app.command()
+def approve(
+    review_id: list[str] = typer.Option(..., "--review-id", "-r", help="Review ID(s) to approve"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Approve pending replies (human-in-the-loop)."""
+    _apply_decisions({rid: "Approved" for rid in review_id}, db, env_file)
+
+
+@app.command()
+def reject(
+    review_id: list[str] = typer.Option(..., "--review-id", "-r", help="Review ID(s) to reject"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Reject pending replies so they are never published."""
+    _apply_decisions({rid: "Rejected" for rid in review_id}, db, env_file)
+
+
+@app.command(name="apply-approvals")
+def apply_approvals(
+    from_excel: Path = typer.Option(..., "--from-excel", exists=True, dir_okay=False, help="Edited report whose 'Approval Status' column holds the decisions"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Apply Approved / Rejected decisions that a reviewer entered in the exported Excel."""
+    decisions = read_approvals(from_excel)
+    if not decisions:
+        typer.echo("No Approved/Rejected decisions found in the file.")
+        raise typer.Exit(code=1)
+    _apply_decisions(decisions, db, env_file)
+
+
+@app.command()
+def publish(
+    output: Path | None = typer.Option(None, "--output", "-o", help="Also export the full history after publishing"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Publish every approved reply (mock publisher unless GBP_ACCESS_TOKEN is set)."""
+    settings = Settings.from_env(env_file)
+    history = _history(settings, db)
+    publisher = _publisher(settings)
+    touched = publish_approved(history, publisher)
+    for r in touched:
+        typer.echo(f"{r.review_id}: {r.publishing_status}{' - ' + r.error if r.error else ''}")
+    typer.echo(f"Publisher: {publisher.name}. Published {sum(r.publishing_status == 'Published' for r in touched)} of {len(touched)} approved repl(ies).")
+    if output:
+        write_results(history.list(), output)
+        typer.echo(f"Exported history -> {output}")
+
+
+@app.command()
+def export(
+    output: Path = typer.Option(..., "--output", "-o", help="Excel file to write"),
+    approval_status: str | None = typer.Option(None, help="Filter: Pending / Approved / Rejected"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Export the response history (optionally filtered) to Excel."""
+    settings = Settings.from_env(env_file)
+    records = _history(settings, db).list(approval_status=approval_status)
+    write_results(records, output)
+    typer.echo(f"Exported {len(records)} record(s) -> {output}")
+
+
+@app.command(name="list")
+def list_cmd(
+    approval_status: str | None = typer.Option("Pending", help="Filter: Pending / Approved / Rejected (empty for all)"),
+    db: Path | None = DB_OPTION,
+    env_file: Path | None = ENV_OPTION,
+) -> None:
+    """Show replies in the history, by default the approval queue."""
+    settings = Settings.from_env(env_file)
+    for r in _history(settings, db).list(approval_status=approval_status or None):
+        typer.echo(f"{r.review_id} | {r.business_name} | {r.sentiment} | approval={r.approval_status} | publish={r.publishing_status}")
+        typer.echo(f"   review : {r.review_text[:120]}")
+        typer.echo(f"   reply  : {r.response[:160]}")
+        if r.approval_reason:
+            typer.echo(f"   reason : {r.approval_reason}")
+
+
+@app.command()
+def check(env_file: Path | None = ENV_OPTION) -> None:
+    """Verify the chat and embedding models are reachable."""
+    settings = Settings.from_env(env_file)
+    try:
+        LLMClient(settings).ping()
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"FAILED: {settings.model} / {settings.embedding_model} @ {settings.base_url}: {exc}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"OK: {settings.model} + {settings.embedding_model} @ {settings.base_url}")
+
+
+if __name__ == "__main__":
+    app()

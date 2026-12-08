@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.env
+.pytest_cache/
+.streamlit/
+*.tmp.xlsx
+~$*.xlsx
+data/

@@ -1,0 +1,69 @@
+"""Runtime settings (.env) and behavioural configuration (config/settings.yaml)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BRANDS_PATH = PACKAGE_ROOT / "config" / "brands.yaml"
+DEFAULT_SETTINGS_PATH = PACKAGE_ROOT / "config" / "settings.yaml"
+DEFAULT_DB_PATH = PACKAGE_ROOT / "data" / "history.db"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Connection settings for an OpenAI-compatible endpoint (Ollama by default) and integrations."""
+
+    base_url: str = "http://localhost:11434/v1"
+    api_key: str = "ollama"
+    model: str = "qwen2.5:7b"
+    embedding_model: str = "nomic-embed-text"
+    timeout_seconds: float = 180.0
+    max_retries: int = 3
+    temperature: float = 0.7  # higher than an analysis task: variety is a requirement here
+    db_path: Path = DEFAULT_DB_PATH
+    gbp_access_token: str = ""
+
+    @classmethod
+    def from_env(cls, env_file: str | Path | None = None) -> "Settings":
+        load_dotenv(env_file)
+        return cls(
+            base_url=os.getenv("LLM_BASE_URL", cls.base_url),
+            api_key=os.getenv("LLM_API_KEY", cls.api_key),
+            model=os.getenv("LLM_MODEL", cls.model),
+            embedding_model=os.getenv("LLM_EMBEDDING_MODEL", cls.embedding_model),
+            timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", cls.timeout_seconds)),
+            max_retries=int(os.getenv("LLM_MAX_RETRIES", cls.max_retries)),
+            temperature=float(os.getenv("LLM_TEMPERATURE", cls.temperature)),
+            db_path=Path(os.getenv("HISTORY_DB", str(cls.db_path))),
+            gbp_access_token=os.getenv("GBP_ACCESS_TOKEN", ""),
+        )
+
+
+@dataclass(frozen=True)
+class EngineConfig:
+    """Tunable behaviour of the generation pipeline (config/settings.yaml)."""
+
+    uniqueness_threshold: float = 0.85  # max allowed cosine similarity to any previous response
+    max_regenerations: int = 3  # extra attempts when a response is too similar or fails a guardrail
+    history_recent_per_scope: int = 5  # previous responses shown to the model per scope (store / brand)
+    auto_approve_sentiments: tuple[str, ...] = ("Positive", "Neutral")
+    max_response_chars: int = 700
+
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> "EngineConfig":
+        path = Path(path or DEFAULT_SETTINGS_PATH)
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data = data or {}
+        return cls(
+            uniqueness_threshold=float(data.get("uniqueness_threshold", cls.uniqueness_threshold)),
+            max_regenerations=int(data.get("max_regenerations", cls.max_regenerations)),
+            history_recent_per_scope=int(data.get("history_recent_per_scope", cls.history_recent_per_scope)),
+            auto_approve_sentiments=tuple(data.get("auto_approve_sentiments", list(cls.auto_approve_sentiments))),
+            max_response_chars=int(data.get("max_response_chars", cls.max_response_chars)),
+        )

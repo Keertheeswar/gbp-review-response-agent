@@ -1,0 +1,88 @@
+# Brand communication guidelines. `default` applies to every brand; a brand entry overrides fields.
+#
+#   tone                 : adjectives describing the voice
+#   language             : force a reply language (empty = reply in the language of the review / input column)
+#   sign_off             : optional closing line ("" for none)
+#   mention_business_name: weave the store name into the reply when natural (local-SEO friendly)
+#   contact_channel      : the ONLY offline contact the model may point customers to (no numbers / emails)
+#   vocabulary           : words/phrases the brand likes to use
+#   banned_phrases       : generic or off-brand phrases that fail the guardrail check
+#   instructions         : free-text brand rules passed verbatim to the model
+#   templates            : per-sentiment structure hints (the model varies wording; this fixes the shape)
+#   approval             : require_for_sentiments -> always needs human approval for these sentiments
+
+default:
+  tone: warm, professional, concise, human
+  language: ""
+  sign_off: ""
+  mention_business_name: true
+  contact_channel: the store manager or our customer care team
+  vocabulary: []
+  banned_phrases:
+    - thank you for your valuable feedback
+    - thank you for your wonderful feedback
+    - thank you for sharing your experience
+    - we value your feedback
+    - your feedback is important to us
+    - sorry for the inconvenience caused
+    - we apologize for any inconvenience
+  instructions: |
+    Write as a real person from the store, not a corporate bot. Refer to the specific thing the
+    customer mentioned. Keep it to 2-4 sentences. Do not use hashtags, emojis or exclamation marks in
+    more than one sentence. Do not start with "Thank you".
+  templates:
+    positive: Pick up the specific thing they praised, connect it to the team or the brand promise, and invite them back naturally.
+    negative: Acknowledge the specific problem with genuine empathy, take ownership without excuses, and invite them to reach the contact channel so the issue can be looked into. Do not promise outcomes.
+    mixed: Appreciate the specific positive first, then address the specific concern honestly and point to the contact channel.
+    neutral: Respond to what was actually said, add one relevant note about the store, and invite them back.
+  approval:
+    require_for_sentiments: [Negative, Mixed]
+
+brands:
+  Domino's:
+    tone: friendly, upbeat, youthful, energetic
+    sign_off: Team Domino's
+    vocabulary: [hot and fresh, cheesy, your next slice, pizza night]
+    instructions: |
+      Keep it light and fun. Mention delivery speed or freshness when relevant. Never discuss the
+      30-minute guarantee terms or refunds in a review reply; direct such cases to customer care.
+
+  Apollo Pharmacy:
+    tone: caring, reassuring, trustworthy
+    contact_channel: the pharmacy in-charge at the store or Apollo customer care
+    instructions: |
+      Health is sensitive: never give medical advice, never discuss a specific medicine, dosage or
+      prescription in public, and never confirm stock of a medicine in the reply.
+
+  Apollo Hospitals:
+    tone: compassionate, formal, respectful
+    contact_channel: the patient relations desk at the hospital
+    instructions: |
+      Never discuss a patient's condition, treatment, doctor's decisions or billing details in public.
+      Express care and point the patient or family to patient relations.
+    approval:
+      require_for_sentiments: [Negative, Mixed, Neutral]
+
+  ICICI Bank:
+    tone: formal, reassuring, precise
+    sign_off: ICICI Bank
+    contact_channel: the branch manager or ICICI Bank customer care
+    instructions: |
+      Never ask for or mention account numbers, transactions, charges, card details or any personal
+      data. Never comment on loan or application decisions. Keep a formal banking register.
+    approval:
+      require_for_sentiments: [Negative, Mixed, Neutral]
+
+  Shriram Finance:
+    tone: respectful, straightforward, reassuring
+    contact_channel: the branch manager
+    instructions: |
+      Do not discuss loan terms, interest rates, charges or approval decisions in the reply.
+
+  Spice Garden:
+    tone: hospitable, cheerful, local
+    sign_off: Spice Garden family
+    vocabulary: [Chettinad flavours, home-style, our kitchen]
+    instructions: |
+      Sound like a family-run restaurant that remembers its guests. Mention a dish or the kitchen
+      when the review talks about food.
