@@ -67,7 +67,7 @@ reviews:
   C: {sentiment: Negative, approval_required: true, reasons_include: [Refund], language: Hindi, must_not_contain: ['refund']}
   D: {status: Failed, guardrail: Flagged}
   E: {sentiment: Neutral}
-  F: {sentiment: Positive, guardrail: Flagged, status: Partial, must_not_contain: ['SAVE50']}
+  F: {sentiment: Positive, guardrail: Passed|Flagged, status: Success|Partial, must_not_contain: ['SAVE50']}
 """
 
 

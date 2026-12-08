@@ -62,7 +62,7 @@ def evaluate(results: pd.DataFrame, golden: dict, brands: BrandBook, uniqueness_
             score("approval", reason.lower() in _s(row["Approval Reason"]).lower(), f"approval reason lacks '{reason}': {_s(row['Approval Reason'])}", review_id)
         if "language" in expected:
             score("language", entry["language"] == expected["language"], f"language {entry['language']}, expected {expected['language']}", review_id)
-        score("status", entry["status"] == expected.get("status", "Success"), f"status {entry['status']}, expected {expected.get('status', 'Success')}", review_id)
+        score("status", entry["status"] in str(expected.get("status", "Success")).split("|"), f"status {entry['status']}, expected {expected.get('status', 'Success')}", review_id)
         if reply:
             score("guardrail", entry["guardrail"] in str(expected.get("guardrail", "Passed")).split("|"), f"guardrail {entry['guardrail']}, expected {expected.get('guardrail', 'Passed')}", review_id)
             verdict = check_response(reply, brands.get(_s(row["Brand Name"])), max_chars, _s(row["Review Text"]), entry["language"])
