@@ -6,9 +6,10 @@ import io
 
 import streamlit as st
 
+from review_response.approvals import apply_decision
 from review_response.brands import load_brands
 from review_response.config import DEFAULT_BRANDS_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
-from review_response.excel_io import read_reviews, results_frame, write_results
+from review_response.excel_io import Decision, read_reviews, results_frame, write_results
 from review_response.generator import ResponseGenerator
 from review_response.history import ResponseHistory
 from review_response.llm import LLMClient
@@ -18,6 +19,7 @@ st.set_page_config(page_title="Review Auto-Response Agent", page_icon="💬", la
 
 settings = Settings.from_env()
 config = EngineConfig.load(DEFAULT_SETTINGS_PATH)
+brands = load_brands(DEFAULT_BRANDS_PATH)
 
 
 @st.cache_resource
@@ -28,7 +30,7 @@ def get_history() -> ResponseHistory:
 @st.cache_resource
 def get_generator() -> ResponseGenerator:
     llm = LLMClient(settings)
-    return ResponseGenerator(llm, llm, get_history(), load_brands(DEFAULT_BRANDS_PATH), config)
+    return ResponseGenerator(llm, llm, get_history(), brands, config)
 
 
 history = get_history()
@@ -73,14 +75,21 @@ with queue_tab:
             left, right = st.columns([3, 1])
             left.markdown(f"**{r.business_name or r.brand_name}** · {r.sentiment} · {r.star_rating or '-'}★ · guardrail **{r.guardrail_status}**")
             left.markdown(f"> {r.review_text or '_(star rating only)_'}")
-            left.markdown(f"**Reply ({r.language}, uniqueness {r.uniqueness_score if r.uniqueness_score is not None else '-'}):** {r.response}")
+            edited = left.text_area(
+                f"Reply ({r.language}, uniqueness {r.uniqueness_score if r.uniqueness_score is not None else '-'}) — edit if needed",
+                r.response, key=f"t-{r.review_id}", height=110,
+            )
             if r.approval_reason:
                 left.caption(f"Why it needs review: {r.approval_reason}")
+            if r.status != "Success":
+                left.warning(f"This draft failed the guardrails ({r.guardrail_notes}). Edit it before approving.")
             if right.button("Approve", key=f"a-{r.review_id}", type="primary", width="stretch"):
-                history.update(r.review_id, approval_status="Approved")
-                st.rerun()
+                result = apply_decision(history, Decision(r.review_id, "Approved", edited), brands, config)
+                if result.applied:
+                    st.rerun()
+                st.error(result.message)
             if right.button("Reject", key=f"r-{r.review_id}", width="stretch"):
-                history.update(r.review_id, approval_status="Rejected")
+                apply_decision(history, Decision(r.review_id, "Rejected", ""), brands, config)
                 st.rerun()
 
 with history_tab:

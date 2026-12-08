@@ -29,6 +29,12 @@ class Settings:
     db_path: Path = DEFAULT_DB_PATH
     gbp_access_token: str = ""
 
+    def __post_init__(self) -> None:
+        if self.max_retries < 1:
+            raise ValueError("LLM_MAX_RETRIES must be at least 1")
+        if self.timeout_seconds <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be positive")
+
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "Settings":
         load_dotenv(env_file)
@@ -64,6 +70,6 @@ class EngineConfig:
             uniqueness_threshold=float(data.get("uniqueness_threshold", cls.uniqueness_threshold)),
             max_regenerations=int(data.get("max_regenerations", cls.max_regenerations)),
             history_recent_per_scope=int(data.get("history_recent_per_scope", cls.history_recent_per_scope)),
-            auto_approve_sentiments=tuple(data.get("auto_approve_sentiments", list(cls.auto_approve_sentiments))),
+            auto_approve_sentiments=tuple(str(s).strip().title() for s in data.get("auto_approve_sentiments", list(cls.auto_approve_sentiments))),
             max_response_chars=int(data.get("max_response_chars", cls.max_response_chars)),
         )

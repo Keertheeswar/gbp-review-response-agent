@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Protocol, TypeVar
 
-from openai import APIConnectionError, APIError, OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, OpenAI
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
@@ -27,11 +27,20 @@ class LLMError(RuntimeError):
     """Raised when the model could not produce a valid response after all retries."""
 
 
+def is_retryable(exc: Exception) -> bool:
+    """Retry network problems, timeouts, rate limits and server errors; never auth/validation (4xx) errors."""
+    if isinstance(exc, APIConnectionError):  # includes APITimeoutError
+        return True
+    return isinstance(exc, APIStatusError) and (exc.status_code == 429 or exc.status_code >= 500)
+
+
 class JsonLLM(Protocol):
     def complete_json(self, system: str, user: str, schema: type[T]) -> T: ...
 
 
 class Embedder(Protocol):
+    model_name: str
+
     def embed(self, text: str) -> list[float]: ...
 
 
@@ -48,6 +57,7 @@ class LLMClient:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.model_name = settings.embedding_model
         self._client = OpenAI(
             base_url=settings.base_url,
             api_key=settings.api_key,
@@ -74,10 +84,12 @@ class LLMClient:
                     {"role": "assistant", "content": text},
                     {"role": "user", "content": f"That was not valid. Error: {exc}\nReturn only the corrected JSON object."},
                 ]
-            except (APIError, APIConnectionError) as exc:
+            except APIError as exc:
                 last_error = exc
+                if not is_retryable(exc):
+                    raise LLMError(f"model '{self.settings.model}' request rejected: {exc}") from exc
                 log.warning("LLM API error (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
-                time.sleep(min(2**attempt, 10))
+                self._backoff(attempt)
         raise LLMError(f"model '{self.settings.model}' failed after {self.settings.max_retries} attempts: {last_error}") from last_error
 
     def embed(self, text: str) -> list[float]:
@@ -87,11 +99,18 @@ class LLMClient:
             try:
                 result = self._client.embeddings.create(model=self.settings.embedding_model, input=text)
                 return list(result.data[0].embedding)
-            except (APIError, APIConnectionError) as exc:
+            except APIError as exc:
                 last_error = exc
+                if not is_retryable(exc):
+                    raise LLMError(f"embedding model '{self.settings.embedding_model}' request rejected: {exc}") from exc
                 log.warning("Embedding API error (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
-                time.sleep(min(2**attempt, 10))
+                self._backoff(attempt)
         raise LLMError(f"embedding model '{self.settings.embedding_model}' failed: {last_error}") from last_error
+
+    def _backoff(self, attempt: int) -> None:
+        """Exponential backoff between attempts; no sleep after the last one."""
+        if attempt < self.settings.max_retries:
+            time.sleep(min(2**attempt, 10))
 
     def _chat(self, messages: list[dict[str, str]]) -> str:
         response = self._client.chat.completions.create(

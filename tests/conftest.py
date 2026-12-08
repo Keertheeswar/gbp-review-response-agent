@@ -39,6 +39,8 @@ class FakeLLM:
 class FakeEmbedder:
     """Bag-of-words embedding over 64 hashed buckets: identical text → 1.0, unrelated text → ~0."""
 
+    model_name = "fake-bow-64"
+
     def embed(self, text: str) -> list[float]:
         vector = [0.0] * 64
         for word in text.lower().split():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from collections import Counter
 from pathlib import Path
 from typing import IO
 
@@ -35,12 +37,7 @@ OUTPUT_COLUMNS = [
 
 def read_reviews(source: str | Path | IO[bytes]) -> list[ReviewRow]:
     """Read the first sheet into ReviewRow objects. Header names are case-insensitive."""
-    frame = pd.read_excel(source, dtype=str)
-    frame.columns = [str(c).strip().lower() for c in frame.columns]
-    missing = [c for c in REQUIRED_COLUMNS if c not in frame.columns]
-    if missing:
-        raise ValueError(f"input file is missing required column(s): {', '.join(missing)}")
-    frame = frame.rename(columns=INPUT_COLUMNS).fillna("")
+    frame = _load_sheet(source)
     rows = []
     for raw in frame.to_dict(orient="records"):
         get = lambda key: str(raw.get(key, "")).strip()  # noqa: E731
@@ -53,6 +50,27 @@ def read_reviews(source: str | Path | IO[bytes]) -> list[ReviewRow]:
             )
         )
     return rows
+
+
+def _load_sheet(source: str | Path | IO[bytes]) -> pd.DataFrame:
+    """Read the first sheet, normalise headers, drop blank rows and validate the Review ID column."""
+    frame = pd.read_excel(source, dtype=str).dropna(how="all")  # blank rows left by hand-editing are ignored
+    frame.columns = [str(c).strip().lower() for c in frame.columns]
+    duplicate_headers = sorted(c for c, n in Counter(frame.columns).items() if n > 1)
+    if duplicate_headers:
+        raise ValueError(f"duplicate column header(s): {', '.join(duplicate_headers)}")
+    missing = [c for c in REQUIRED_COLUMNS if c not in frame.columns]
+    if missing:
+        raise ValueError(f"input file is missing required column(s): {', '.join(missing)}")
+    frame = frame.rename(columns=INPUT_COLUMNS).fillna("")
+    ids = [str(v).strip() for v in frame["review_id"]]
+    for position, review_id in enumerate(ids):
+        if not review_id:
+            raise ValueError(f"row {int(frame.index[position]) + 2} has an empty Review ID")  # +2: header row and 1-based rows
+    duplicate_ids = sorted(i for i, n in Counter(ids).items() if n > 1)
+    if duplicate_ids:
+        raise ValueError(f"duplicate Review ID(s): {', '.join(duplicate_ids)}")
+    return frame
 
 
 def _to_rating(value: str) -> float | None:
@@ -87,23 +105,38 @@ def write_results(records: list[ResponseRecord], target: str | Path | IO[bytes])
         _autosize(writer.sheets["Responses"], frame)
 
 
-def read_approvals(source: str | Path | IO[bytes]) -> dict[str, str]:
-    """Read reviewer decisions from an edited report: {review_id: 'Approved' | 'Rejected'}."""
+@dataclass(frozen=True)
+class Decision:
+    """A reviewer's decision read back from an edited report."""
+
+    review_id: str
+    status: str  # Approved | Rejected
+    response: str  # the (possibly edited) reply text, '' when the column is absent
+
+
+def read_approvals(source: str | Path | IO[bytes]) -> list[Decision]:
+    """Read Approved / Rejected decisions (and any edited reply text) from an exported report."""
     frame = pd.read_excel(source, dtype=str).fillna("")
     frame.columns = [str(c).strip().lower() for c in frame.columns]
     if "review id" not in frame.columns or "approval status" not in frame.columns:
         raise ValueError("approval file needs 'Review ID' and 'Approval Status' columns")
-    decisions = {}
-    for review_id, status in zip(frame["review id"], frame["approval status"]):
+    responses = frame["generated response"] if "generated response" in frame.columns else [""] * len(frame)
+    decisions = []
+    for review_id, status, response in zip(frame["review id"], frame["approval status"], responses):
         status = status.strip().title()
-        if status in ("Approved", "Rejected"):
-            decisions[review_id.strip()] = status
+        if status in ("Approved", "Rejected") and review_id.strip():
+            decisions.append(Decision(review_id.strip(), status, str(response).strip()))
     return decisions
 
 
 def _autosize(sheet, frame: pd.DataFrame, max_width: int = 70) -> None:  # noqa: ANN001 - openpyxl worksheet
+    """Set readable column widths and make sure no cell is interpreted as a formula."""
     from openpyxl.utils import get_column_letter
 
     for index, column in enumerate(frame.columns, start=1):
         longest = max([len(str(column))] + [len(str(v)) for v in frame[column].head(200)])
         sheet.column_dimensions[get_column_letter(index)].width = min(max_width, longest + 2)
+    for row in sheet.iter_rows():
+        for cell in row:
+            if cell.data_type == "f":  # text beginning with '=' (review or reply content) must stay text, never a formula
+                cell.data_type = "s"

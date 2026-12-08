@@ -70,6 +70,8 @@ def publish_approved(history: ResponseHistory, publisher: Publisher) -> list[Res
     touched = []
     for record in history.list(approval_status="Approved", publishing_status="Pending"):
         try:
+            if record.status != "Success":  # a draft that failed guardrails must be edited (re-checked) before it can go out
+                raise PublishError("reply failed guardrails and was not edited; edit the reply, then approve again")
             publisher.publish(record)
             record.publishing_status, record.published_at, record.error = "Published", datetime.now().strftime("%Y-%m-%d %H:%M:%S"), ""
         except PublishError as exc:

@@ -32,7 +32,7 @@ ARGUMENTATIVE_PATTERNS = [
 ]
 # Replies must never expose contact details or identifiers (confidential information).
 PERSONAL_DATA_PATTERNS = [
-    r"\+?\d[\d\s\-()]{8,}\d",  # phone-like
+    r"(?=(?:\D*\d){10,})\+?\d[\d\s\-()]{8,}\d",  # phone-like: at least 10 digits, so dates (8 digits) do not match
     r"[\w.+-]+@[\w-]+\.[\w.]+",  # email
     r"\b(?:account|a/c|acct|card|policy|loan)\s*(?:no\.?|number|#)\s*[:\-]?\s*\w*\d{4,}",
 ]

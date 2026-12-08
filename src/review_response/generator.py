@@ -43,8 +43,12 @@ class _Candidate:
     language: str
     relevance: float
     embedding: list[float]
-    uniqueness: float
-    similar_to: str
+    similarity: float  # highest cosine similarity to any previous reply of the store/brand
+
+
+def _is_decided(record: ResponseRecord) -> bool:
+    """True when a human (or the publisher) has acted on the record, so it must not be silently replaced."""
+    return record.publishing_status == "Published" or record.approval_status in ("Approved", "Rejected")
 
 
 class ResponseGenerator:
@@ -57,8 +61,18 @@ class ResponseGenerator:
         self.brands = brands
         self.config = config
 
-    def generate(self, review: ReviewRow) -> ResponseRecord:
-        """Run the full pipeline for one review. Never raises: failures are recorded on the record."""
+    def generate(self, review: ReviewRow, force: bool = False) -> ResponseRecord:
+        """Run the full pipeline for one review. Never raises: failures are recorded on the record.
+
+        A review that already has a human decision or a published reply is returned as-is (``reused``)
+        unless ``force`` is set, so re-running an input file never silently discards decisions or
+        re-publishes a different reply.
+        """
+        existing = self.history.get(review.review_id)
+        if existing and not force and _is_decided(existing):
+            log.info("Review %s already %s/%s: keeping existing reply", review.review_id, existing.approval_status, existing.publishing_status)
+            existing.reused = True
+            return existing
         record = ResponseRecord(
             review_id=review.review_id, location_id=review.location_id, brand_name=review.brand_name,
             business_name=review.business_name, business_category=review.business_category,
@@ -77,11 +91,13 @@ class ResponseGenerator:
         self.history.save(record)
         return record
 
-    def generate_many(self, reviews: list[ReviewRow], on_progress: Callable[[int, int, ResponseRecord], None] | None = None) -> list[ResponseRecord]:
+    def generate_many(
+        self, reviews: list[ReviewRow], on_progress: Callable[[int, int, ResponseRecord], None] | None = None, force: bool = False
+    ) -> list[ResponseRecord]:
         """Sequential by design: each saved reply becomes history for the next one in the same batch."""
         records = []
         for index, review in enumerate(reviews, start=1):
-            records.append(self.generate(review))
+            records.append(self.generate(review, force=force))
             if on_progress:
                 on_progress(index, len(reviews), records[-1])
         return records
@@ -89,19 +105,20 @@ class ResponseGenerator:
     # -- pipeline -------------------------------------------------------------------------------
 
     def _analyze(self, review: ReviewRow) -> ReviewContext:
-        """Step 1. An upstream sentiment (e.g. from the review intelligence agent) overrides the model's."""
+        """Step 1. An upstream sentiment (e.g. from the review intelligence agent) overrides the derived one."""
         if not review.review_text.strip():
-            return ReviewContext(
+            context = ReviewContext(
                 sentiment=sentiment_from_rating(review.star_rating),  # type: ignore[arg-type]
                 language=review.language or "English",
                 summary=f"The customer left a {review.star_rating:g}-star rating without writing a comment.",
             )
-        context = self.llm.complete_json(
-            ANALYSIS_SYSTEM,
-            analysis_prompt(review_text=review.review_text, star_rating=review.star_rating, business_name=review.business_name,
-                            business_category=review.business_category, language_hint=review.language),
-            ReviewContext,
-        )
+        else:
+            context = self.llm.complete_json(
+                ANALYSIS_SYSTEM,
+                analysis_prompt(review_text=review.review_text, star_rating=review.star_rating, business_name=review.business_name,
+                                business_category=review.business_category, language_hint=review.language),
+                ReviewContext,
+            )
         supplied = review.sentiment.strip().title()
         if supplied in VALID_SENTIMENTS:
             context.sentiment = supplied  # type: ignore[assignment]
@@ -153,8 +170,8 @@ class ResponseGenerator:
             embedding = self.embedder.embed(text)
             match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
             similarity = match.similarity if match else 0.0
-            candidate = _Candidate(text, draft.language or language, draft.contextual_relevance, embedding, round(1 - similarity, 4), match.response if match else "")
-            if best is None or candidate.uniqueness > best.uniqueness:
+            candidate = _Candidate(text, draft.language or language, draft.contextual_relevance, embedding, similarity)
+            if best is None or candidate.similarity < best.similarity:
                 best = candidate
             guardrail_issues, feedback = [], ""
             if similarity <= self.config.uniqueness_threshold:
@@ -173,9 +190,10 @@ class ResponseGenerator:
             return
 
         record.response, record.language, record.embedding = best.text, best.language, best.embedding
-        record.uniqueness_score, record.contextual_relevance = best.uniqueness, best.relevance
-        if best.uniqueness < 1 - self.config.uniqueness_threshold:
-            notes.append(f"Uniqueness {best.uniqueness:.2f} still below target after {record.attempts} attempts")
+        record.embedding_model = self.embedder.model_name
+        record.uniqueness_score, record.contextual_relevance = round(1 - best.similarity, 4), best.relevance
+        if best.similarity > self.config.uniqueness_threshold:
+            notes.append(f"Uniqueness {record.uniqueness_score:.2f} still below target after {record.attempts} attempts")
             record.approval_required = True
         if sensitive:
             notes.append("Sensitive scenario: " + "; ".join(context.flags.reasons))

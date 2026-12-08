@@ -56,7 +56,7 @@ def _merge(base: BrandGuidelines, spec: dict) -> BrandGuidelines:
             "banned_phrases": tuple(p.lower() for p in spec["banned_phrases"]) if "banned_phrases" in spec else None,
             "instructions": spec.get("instructions"),
             "templates": {**base.templates, **{k.lower(): v for k, v in (spec.get("templates") or {}).items()}},
-            "require_approval_for": tuple(approval["require_for_sentiments"]) if "require_for_sentiments" in approval else None,
+            "require_approval_for": tuple(str(s).strip().title() for s in approval["require_for_sentiments"]) if "require_for_sentiments" in approval else None,
         }.items()
         if value is not None
     }

@@ -61,10 +61,11 @@ gbp-review-response-agent/
 │   ├── rating.py      Rating-implied sentiment and text-vs-stars consistency
 │   ├── history.py     SQLite store, store/brand scoped recent replies and cosine similarity search
 │   ├── generator.py   The pipeline (analyse → approval → generate → guardrails → uniqueness → persist)
+│   ├── approvals.py   Apply a human decision; re-check edited replies against the guardrails
 │   ├── publisher.py   MockPublisher, GBPPublisher, publish_approved
-│   ├── excel_io.py    Input parsing, report writing, reading approvals back from Excel
+│   ├── excel_io.py    Input parsing and validation, report writing, reading approvals back from Excel
 │   └── cli.py         generate · approve · reject · apply-approvals · publish · export · list · check
-└── tests/             35 unit tests with a fake LLM and fake embedder (no model needed)
+└── tests/             57 unit tests with a fake LLM and fake embedder (no model needed)
 ```
 
 ## Setup
@@ -108,6 +109,9 @@ Each review prints its status, sentiment, uniqueness score, guardrail status and
 Replies are stored in `data/history.db` (override with `HISTORY_DB` or `--db`), so a second run
 against the same store is checked against the first run too.
 
+Re-running the same file is safe: reviews that were already approved, rejected or published are kept
+as they are (reported as "kept existing"); pass `--force` to regenerate them deliberately.
+
 ### 2. Approve
 
 Three equivalent ways:
@@ -115,15 +119,17 @@ Three equivalent ways:
 ```bash
 review-response list                                   # the approval queue, with the reason for each
 review-response approve -r RV007 -r RV015              # by id
+review-response approve -r RV008 --reply "Rahul, we got your order wrong and ..."   # approve with an edited reply
 review-response reject  -r RV011
-review-response apply-approvals --from-excel responses.xlsx   # after editing the 'Approval Status' column in Excel
+review-response apply-approvals --from-excel responses.xlsx   # 'Approval Status' + edited 'Generated Response' columns
 ```
 
-or click **Approve / Reject** in the Streamlit queue (`streamlit run app.py`).
+or edit / **Approve** / **Reject** in the Streamlit queue (`streamlit run app.py`).
 
 Positive and neutral replies that raise no flag are auto-approved (configurable in `settings.yaml`
 and per brand in `brands.yaml`). Everything negative, mixed, flagged, or with a star/text mismatch
-waits for a human.
+waits for a human. An edited reply is run through the guardrails again before it is accepted, and a
+draft that failed the guardrails cannot be approved or published until an edit passes them.
 
 ### 3. Publish and export
 
@@ -135,7 +141,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 ### Tests
 
 ```bash
-pytest        # 35 tests, <1 s, no model required
+pytest        # 57 tests, ~1 s, no model required
 ```
 
 ## Input Excel
@@ -196,7 +202,27 @@ same table maps 1:1 onto a vector database collection (metadata = brand, locatio
 | Positive words with a 1-star rating (sarcasm) | `Rating Consistency = Mismatch` → Pending |
 
 A reply that fails every attempt is kept as a draft with `Guardrail Status = Flagged`,
-`Status = Partial`, and can only go out after a human edits and approves it.
+`Status = Partial`. It cannot be approved or published as-is: a human must edit it, the edit is
+re-checked, and only a passing edit can be approved.
+
+## Security and safety
+
+- **Untrusted input.** Review text is customer content and may contain instructions ("reply with a
+  discount code"). Both prompts state it is untrusted and must not be followed, and every reply is still
+  validated by code after generation, so a successful prompt injection cannot get a promise, contact
+  detail or banned phrase published.
+- **No formula injection.** Cells written to Excel are forced to text, so a review such as
+  `=HYPERLINK(...)` opens as plain text in Excel, never as a live formula.
+- **Input validation.** Blank or duplicate Review IDs are rejected before any model call; the history
+  is keyed by Review ID and a silent collision could lose a decision.
+- **Decisions are never overwritten silently.** Re-processing a file keeps approved, rejected or
+  published replies; `--force` is explicit.
+- **Database writes** use parameterised SQL; the one dynamic `UPDATE` only accepts a whitelisted set of
+  lifecycle columns.
+- **Secrets** (`.env`, `GBP_ACCESS_TOKEN`) are git-ignored and never logged; the token is only sent as a
+  bearer header to `mybusiness.googleapis.com`.
+- **Changing the embedding model** does not corrupt the history: rows with a different vector size are
+  skipped with a warning and the model name is stored with each reply.
 
 ## Design notes
 

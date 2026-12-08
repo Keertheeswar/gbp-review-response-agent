@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from review_response.excel_io import OUTPUT_COLUMNS, read_approvals, read_reviews, write_results
+from review_response.excel_io import OUTPUT_COLUMNS, Decision, read_approvals, read_reviews, write_results
 from review_response.history import ResponseRecord
 from review_response.publisher import GBPPublisher, MockPublisher, PublishError, publish_approved
 
@@ -48,14 +48,14 @@ def test_write_results_and_read_approvals_roundtrip(tmp_path: Path) -> None:
     frame.loc[0, "Approval Status"] = "approved"
     frame.loc[1, "Approval Status"] = "Rejected"
     frame.to_excel(out, index=False)
-    assert read_approvals(out) == {"R1": "Approved", "R2": "Rejected"}
+    assert read_approvals(out) == [Decision("R1", "Approved", "Hello"), Decision("R2", "Rejected", "Hi")]
 
 
 def test_publish_approved_updates_history(history) -> None:
-    history.save(ResponseRecord(review_id="R1", response="Reply one", approval_status="Approved", processed_at="1"))
-    history.save(ResponseRecord(review_id="R2", response="", approval_status="Approved", processed_at="2"))  # nothing to publish
-    history.save(ResponseRecord(review_id="R3", response="Pending reply", approval_status="Pending", processed_at="3"))
-    history.save(ResponseRecord(review_id="R4", response="Rejected reply", approval_status="Rejected", processed_at="4"))
+    history.save(ResponseRecord(review_id="R1", response="Reply one", status="Success", approval_status="Approved", processed_at="1"))
+    history.save(ResponseRecord(review_id="R2", response="", status="Success", approval_status="Approved", processed_at="2"))  # nothing to publish
+    history.save(ResponseRecord(review_id="R3", response="Pending reply", status="Success", approval_status="Pending", processed_at="3"))
+    history.save(ResponseRecord(review_id="R4", response="Rejected reply", status="Success", approval_status="Rejected", processed_at="4"))
 
     publisher = MockPublisher()
     touched = publish_approved(history, publisher)

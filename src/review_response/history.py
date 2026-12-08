@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -39,7 +42,9 @@ class ResponseRecord:
     status: str = "Failed"  # Success | Failed
     processed_at: str = ""
     attempts: int = 0
+    embedding_model: str = ""
     embedding: list[float] = field(default_factory=list)
+    reused: bool = False  # not persisted: True when generate() returned an existing decided record instead of regenerating
 
 
 @dataclass(frozen=True)
@@ -50,8 +55,9 @@ class SimilarityMatch:
     scope: str  # "store" or "brand"
 
 
-_COLUMNS = [f.name for f in fields(ResponseRecord) if f.name != "embedding"]
-_UPDATABLE = {"approval_status", "publishing_status", "published_at", "error", "response"}
+_TRANSIENT = {"embedding", "reused"}
+_COLUMNS = [f.name for f in fields(ResponseRecord) if f.name not in _TRANSIENT]
+_UPDATABLE = {"approval_status", "publishing_status", "published_at", "error", "response", "guardrail_status", "guardrail_notes", "status"}
 _SQL_TYPES = {
     "star_rating": "REAL", "uniqueness_score": "REAL", "contextual_relevance": "REAL",
     "approval_required": "INTEGER", "attempts": "INTEGER",
@@ -93,10 +99,18 @@ class ResponseHistory:
         unknown = set(changes) - _UPDATABLE
         if unknown:
             raise ValueError(f"cannot update field(s): {', '.join(sorted(unknown))}")
-        assignments = ", ".join(f"{k} = ?" for k in changes)
+        assignments = ", ".join(f"{k} = ?" for k in changes)  # keys are whitelisted above, values are bound parameters
         cursor = self._db.execute(f"UPDATE responses SET {assignments} WHERE review_id = ?", [*changes.values(), review_id])
         self._db.commit()
         return cursor.rowcount > 0
+
+    def save_edited_response(self, review_id: str, response: str, passed_guardrails: bool, notes: str) -> bool:
+        """Store a human-edited reply and its fresh guardrail verdict (an edited reply is a new draft)."""
+        return self.update(
+            review_id, response=response.strip(),
+            guardrail_status="Passed" if passed_guardrails else "Flagged",
+            guardrail_notes=notes, status="Success" if passed_guardrails else "Partial",
+        )
 
     # -- reads ----------------------------------------------------------------------------------
 
@@ -118,14 +132,18 @@ class ResponseHistory:
         return int(self._db.execute("SELECT COUNT(*) FROM responses").fetchone()[0])
 
     def recent_responses(self, brand_name: str, location_id: str, limit: int) -> tuple[list[str], list[str]]:
-        """Most recent response texts for (this store, other stores of the same brand)."""
+        """Most recent response texts for (this store, other stores of the same brand).
+
+        A blank location id means "unknown store": no store scope, only the brand scope.
+        """
         store = self._db.execute(
-            "SELECT response FROM responses WHERE location_id = ? AND response <> '' ORDER BY processed_at DESC LIMIT ?",
+            "SELECT response FROM responses WHERE location_id = ? AND location_id <> '' AND response <> '' "
+            "ORDER BY processed_at DESC LIMIT ?",
             [location_id, limit],
         ).fetchall()
         brand = self._db.execute(
-            "SELECT response FROM responses WHERE lower(brand_name) = lower(?) AND brand_name <> '' AND location_id <> ? "
-            "AND response <> '' ORDER BY processed_at DESC LIMIT ?",
+            "SELECT response FROM responses WHERE lower(brand_name) = lower(?) AND brand_name <> '' "
+            "AND (location_id <> ? OR location_id = '') AND response <> '' ORDER BY processed_at DESC LIMIT ?",
             [brand_name, location_id, limit],
         ).fetchall()
         return [r["response"] for r in store], [r["response"] for r in brand]
@@ -133,23 +151,30 @@ class ResponseHistory:
     def most_similar(
         self, embedding: list[float], brand_name: str, location_id: str, exclude_review_id: str = ""
     ) -> SimilarityMatch | None:
-        """The closest previous response within the same store or brand, by cosine similarity."""
+        """The closest previous response within the same store or brand, by cosine similarity.
+
+        Rows embedded with a different model (different vector length) are ignored, so changing
+        ``LLM_EMBEDDING_MODEL`` degrades gracefully instead of crashing the batch.
+        """
         rows = self._db.execute(
             "SELECT review_id, response, location_id, embedding FROM responses WHERE embedding IS NOT NULL "
-            "AND review_id <> ? AND (location_id = ? OR (lower(brand_name) = lower(?) AND brand_name <> '')) ORDER BY review_id",
+            "AND review_id <> ? AND ((location_id = ? AND location_id <> '') OR (lower(brand_name) = lower(?) AND brand_name <> '')) "
+            "ORDER BY review_id",
             [exclude_review_id, location_id, brand_name],
         ).fetchall()
-        if not rows:
-            return None
         query = np.asarray(embedding, dtype=np.float32)
-        matches = [
-            SimilarityMatch(
-                row["review_id"], row["response"],
-                round(cosine_similarity(query, np.frombuffer(row["embedding"], dtype=np.float32)), 4),
-                "store" if row["location_id"] == location_id else "brand",
-            )
-            for row in rows
-        ]
+        matches, skipped = [], 0
+        for row in rows:
+            stored = np.frombuffer(row["embedding"], dtype=np.float32)
+            if stored.shape != query.shape:
+                skipped += 1
+                continue
+            scope = "store" if location_id and row["location_id"] == location_id else "brand"
+            matches.append(SimilarityMatch(row["review_id"], row["response"], round(cosine_similarity(query, stored), 4), scope))
+        if skipped:
+            log.warning("%s stored replies were embedded with a different model and were skipped in the similarity check", skipped)
+        if not matches:
+            return None
         # highest similarity wins; on a tie prefer the same store, then the first review id (rows are ordered)
         return max(matches, key=lambda m: (m.similarity, m.scope == "store"))
 
