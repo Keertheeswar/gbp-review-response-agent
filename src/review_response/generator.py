@@ -57,6 +57,21 @@ class _Drafting:
     attempts: int = 0
 
 
+_LANGUAGE_NAMES = {
+    "en": "English", "eng": "English", "hi": "Hindi", "hin": "Hindi", "ta": "Tamil", "tam": "Tamil", "te": "Telugu",
+    "kn": "Kannada", "ml": "Malayalam", "mr": "Marathi", "bn": "Bengali", "gu": "Gujarati", "pa": "Punjabi", "ur": "Urdu",
+}
+_NOT_A_LANGUAGE = {"", "auto", "auto-detect", "autodetect", "unknown", "none", "n/a", "not provided", "mixed"}
+
+
+def normalize_language(value: str) -> str:
+    """'en' -> 'English', 'hindi' -> 'Hindi', 'auto-detect' -> '' (unknown). Unknown names are title-cased."""
+    text = (value or "").strip()
+    if text.lower() in _NOT_A_LANGUAGE:
+        return ""
+    return _LANGUAGE_NAMES.get(text.lower(), text.title())
+
+
 def _is_decided(record: ResponseRecord) -> bool:
     """True when a human (or the publisher) has acted on the record, so it must not be silently replaced."""
     return record.publishing_status == "Published" or record.approval_status in ("Approved", "Rejected")
@@ -153,7 +168,7 @@ class ResponseGenerator:
                 GeneratedResponse,
             )
             outcome.last_text = draft.response.strip()
-            verdict = check_response(outcome.last_text, guidelines, self.config.max_response_chars)
+            verdict = check_response(outcome.last_text, guidelines, self.config.max_response_chars, review.review_text)
             if not verdict.passed:
                 outcome.last_issues = verdict.issues
                 feedback = "; ".join(verdict.issues)
@@ -163,7 +178,7 @@ class ResponseGenerator:
             embedding = self.embedder.embed(outcome.last_text)
             match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
             similarity = match.similarity if match else 0.0
-            candidate = _Candidate(outcome.last_text, draft.language or language, draft.contextual_relevance, embedding, similarity)
+            candidate = _Candidate(outcome.last_text, normalize_language(draft.language) or language, draft.contextual_relevance, embedding, similarity)
             if outcome.best is None or candidate.similarity < outcome.best.similarity:
                 outcome.best = candidate
             outcome.last_issues = []
@@ -181,7 +196,7 @@ class ResponseGenerator:
         context = self._analyze(review)
         record.sentiment = context.sentiment
         record.rating_check = rating_consistency(review.star_rating, context.sentiment)
-        language = guidelines.language or review.language or context.language or "English"
+        language = normalize_language(guidelines.language) or normalize_language(review.language) or normalize_language(context.language) or "English"
 
         # 2. Pre-generation guardrail: does a human need to approve this one?
         record.approval_required, reasons = approval_decision(context, guidelines)

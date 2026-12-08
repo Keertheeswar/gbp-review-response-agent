@@ -180,3 +180,19 @@ def test_uniqueness_boundary_is_consistent(make_generator, history, review, conf
     record = generator.generate(review)
     assert record.attempts == 1 and record.guardrail_status == "Passed" and record.approval_status == "Approved"
     assert record.uniqueness_score == pytest.approx(1 - config.uniqueness_threshold)
+
+
+def test_language_normalisation() -> None:
+    from review_response.generator import normalize_language
+
+    assert normalize_language("en") == "English" and normalize_language("hindi") == "Hindi" and normalize_language("TA") == "Tamil"
+    assert normalize_language("auto-detect") == "" and normalize_language("") == "" and normalize_language("Unknown") == ""
+    assert normalize_language("tanglish") == "Tanglish"
+
+
+def test_language_column_never_contains_placeholders(make_generator, review) -> None:
+    from conftest import make_context
+
+    context = make_context("Positive").model_copy(update={"language": "auto-detect"})
+    generator, _ = make_generator(context, [GOOD])
+    assert generator.generate(review).language == "English"

@@ -48,3 +48,11 @@ def test_check_response_rejects_empty_and_too_long() -> None:
 
 def test_check_response_is_case_insensitive_for_banned_phrases() -> None:
     assert not check_response("THANK YOU FOR YOUR VALUABLE FEEDBACK!", GUIDELINES, 400).passed
+
+
+def test_reply_that_echoes_the_review_is_rejected() -> None:
+    review = "Great collection and helpful staff, but the exchange policy is confusing."
+    assert not check_response(review, GUIDELINES, 400, review).passed
+    assert not check_response("Review: " + review.upper(), GUIDELINES, 400, review).passed
+    assert check_response("Nithya, glad the collection and our team impressed you; we will make the exchange policy clearer in store.", GUIDELINES, 400, review).passed
+    assert check_response("Good", GUIDELINES, 400, "Good").passed  # very short reviews are never treated as echoes

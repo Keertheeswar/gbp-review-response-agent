@@ -23,7 +23,7 @@ class Settings:
     api_key: str = "ollama"
     model: str = "qwen2.5:7b"
     embedding_model: str = "nomic-embed-text"
-    timeout_seconds: float = 180.0
+    timeout_seconds: float = 600.0  # a 7B model on CPU can need several minutes per call
     max_retries: int = 3
     temperature: float = 0.7  # higher than an analysis task: variety is a requirement here
     db_path: Path = DEFAULT_DB_PATH

@@ -52,7 +52,7 @@ def approval_decision(context: ReviewContext, guidelines: BrandGuidelines) -> tu
     return bool(reasons), reasons
 
 
-def check_response(text: str, guidelines: BrandGuidelines, max_chars: int) -> GuardrailVerdict:
+def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "") -> GuardrailVerdict:
     """Validate a generated reply against the brand rules and the non-negotiable guardrails."""
     issues: list[str] = []
     cleaned = text.strip()
@@ -60,6 +60,8 @@ def check_response(text: str, guidelines: BrandGuidelines, max_chars: int) -> Gu
 
     if not cleaned:
         return GuardrailVerdict(False, ["empty response"])
+    if _echoes(lowered, review_text):
+        issues.append("copies the customer's review instead of replying to it")
     if len(cleaned) > max_chars:
         issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
 
@@ -70,6 +72,15 @@ def check_response(text: str, guidelines: BrandGuidelines, max_chars: int) -> Gu
     issues += [f"argues with the customer: '{m}'" for m in _matches(ARGUMENTATIVE_PATTERNS, lowered)]
     issues += [f"contains contact details or identifiers: '{m}'" for m in _matches(PERSONAL_DATA_PATTERNS, cleaned)]
     return GuardrailVerdict(not issues, issues)
+
+
+def _echoes(reply_lower: str, review_text: str) -> bool:
+    """True when the reply is essentially the review itself (weak models sometimes parrot the input)."""
+    review = re.sub(r"\s+", " ", review_text.strip().lower())
+    if len(review) < 20:
+        return False
+    reply = re.sub(r"\s+", " ", reply_lower)
+    return reply == review or (review in reply and len(reply) < 1.5 * len(review))
 
 
 def _matches(patterns: list[str], text: str) -> list[str]:

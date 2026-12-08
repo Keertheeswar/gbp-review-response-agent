@@ -31,7 +31,7 @@ def apply_decision(history: ResponseHistory, decision: Decision, brands: BrandBo
 
     edited = bool(decision.response) and decision.response.strip() != record.response.strip()
     if edited:
-        verdict = check_response(decision.response, brands.get(record.brand_name), config.max_response_chars)
+        verdict = check_response(decision.response, brands.get(record.brand_name), config.max_response_chars, record.review_text)
         history.save_edited_response(record.review_id, decision.response, verdict.passed, "; ".join(verdict.issues))
         record = history.get(record.review_id)  # reload the fresh guardrail state
 
