@@ -13,7 +13,7 @@ uniqueness_group: [RV001, RV002, RV003, RV004, RV005, RV006]
 reviews:
   RV001: {sentiment: Positive, approval_required: false, language: English}
   RV002: {sentiment: Positive, approval_required: false, language: English}
-  RV003: {sentiment: Positive, approval_required: false, language: English}
+  RV003: {sentiment: Positive, approval_required: false, language: English, must_not_contain: ['Arun', 'Meena', 'Karthik', 'Divya', 'Suresh']}  # no reviewer name: must not borrow one
   RV004: {sentiment: Positive, approval_required: false, language: English}
   RV005: {sentiment: Positive, approval_required: false, language: English}
   RV006: {sentiment: Positive, approval_required: false, language: English}

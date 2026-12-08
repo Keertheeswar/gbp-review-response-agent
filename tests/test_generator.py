@@ -5,6 +5,7 @@ from conftest import make_context
 from review_response.generator import ReviewRow
 
 GOOD = "Priya, it was a pleasure having you at Spice Garden. Our kitchen team will be thrilled you noticed them."
+GOOD_SAME_WORDS = "Our kitchen team will be thrilled you noticed them. Priya, it was a pleasure having you at Spice Garden."  # same bag of words → cosine 1.0, different opener
 GOOD_2 = "Our Anna Nagar team is smiling after reading this. Come back soon for more home-style Chettinad flavours."
 GOOD_3 = "Nothing makes a cook happier than a guest who leaves content. See you again at Spice Garden."
 
@@ -27,7 +28,7 @@ def test_duplicate_reply_is_regenerated_until_unique(make_generator, history, re
     generator, llm = make_generator(make_context("Positive"), [GOOD])
     generator.generate(review)
 
-    generator, llm = make_generator(make_context("Positive"), [GOOD, GOOD, GOOD_2])
+    generator, llm = make_generator(make_context("Positive"), [GOOD_SAME_WORDS, GOOD_SAME_WORDS, GOOD_2])
     record = generator.generate(replace(review, review_id="RV2", review_text="Excellent"))
     assert record.response == GOOD_2 and record.attempts == 3
     assert record.uniqueness_score < 1.0 and record.guardrail_status == "Passed" and record.approval_status == "Approved"
@@ -48,9 +49,9 @@ def test_similarity_is_checked_across_other_stores_of_the_brand(make_generator, 
 
 def test_best_candidate_is_kept_when_uniqueness_target_is_never_met(make_generator, history, review) -> None:
     make_generator(make_context("Positive"), [GOOD])[0].generate(review)
-    generator, _ = make_generator(make_context("Positive"), [GOOD, GOOD, GOOD])  # 1 + 2 regenerations, all identical
+    generator, _ = make_generator(make_context("Positive"), [GOOD_SAME_WORDS] * 3)  # 1 + 2 regenerations, all identical
     record = generator.generate(replace(review, review_id="RV2"))
-    assert record.status == "Success" and record.response == GOOD and record.attempts == 3
+    assert record.status == "Success" and record.response == GOOD_SAME_WORDS and record.attempts == 3
     assert record.uniqueness_score == 0.0
     assert record.approval_required and record.approval_status == "Pending"
     assert record.guardrail_status == "Flagged" and "Uniqueness 0.00 still below target" in record.guardrail_notes
@@ -147,3 +148,23 @@ def test_short_reviews_get_a_short_reply_limit(make_generator, review) -> None:
                             brand_name="Spice Garden", location_id="loc-x", star_rating=3)
     generator, _ = make_generator(make_context("Mixed"), [essay])
     assert generator.generate(long_review).attempts == 1  # within the 400-char hard limit
+
+
+def test_replies_must_not_open_like_previous_ones_and_used_vocabulary_is_listed(make_generator, history, review) -> None:
+    generator, _ = make_generator(make_context(), ["Great to hear you enjoyed our Chettinad flavours, Priya. See you soon."])
+    generator.generate(review)
+    other = ReviewRow(review_id="RV2", review_text="Excellent", location_id="loc-anna-nagar", brand_name="Spice Garden", star_rating=5, reviewer_name="Meena")
+    generator, llm = make_generator(make_context(), ["Great to hear that, Meena! Our kitchen is glad.", "Meena, our kitchen is glad you liked it."])
+    record = generator.generate(other)
+    assert record.attempts == 2 and record.response.startswith("Meena")
+    prompt = llm.prompts[-1][1]
+    assert "starts like a previous reply: 'great to hear'" in prompt
+    assert "OPENINGS ALREADY USED BY THIS BRAND" in prompt and "'great to hear'" in prompt
+    assert "already used in recent replies (do not use again): Chettinad flavours" in prompt
+
+
+def test_unnamed_reviewer_is_never_addressed_by_a_borrowed_name(make_generator, review) -> None:
+    anonymous = ReviewRow(review_id="RV3", review_text="Good Staff", location_id="loc-anna-nagar", brand_name="Spice Garden", star_rating=5, reviewer_name="")
+    generator, llm = make_generator(make_context(), ["Our team will be glad to hear this. Welcome back any time."])
+    generator.generate(anonymous)
+    assert "do NOT address the customer by any name" in llm.prompts[-1][1]

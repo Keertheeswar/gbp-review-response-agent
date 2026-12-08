@@ -10,7 +10,7 @@ from typing import get_args
 
 from .brands import BrandBook, BrandGuidelines
 from .config import EngineConfig
-from .guardrails import approval_decision, check_response
+from .guardrails import approval_decision, check_response, opener
 from .history import ResponseHistory, ResponseRecord
 from .language import detect_language
 from .llm import Embedder, JsonLLM
@@ -155,6 +155,9 @@ class ResponseGenerator:
         and is dissimilar enough from store/brand history (bounded by ``max_regenerations``)."""
         previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope)
         at_risk = self._at_risk_replies(review, exclude=set(previous_store) | set(previous_brand))
+        shown = previous_store + previous_brand + at_risk
+        used_openers = sorted({opener(text) for text in shown if opener(text)})
+        used_vocabulary = [v for v in guidelines.vocabulary if any(v.lower() in text.lower() for text in shown)]
         max_chars = self._reply_limit(review.review_text)
         outcome = _Drafting()
         avoid: list[str] = []
@@ -166,11 +169,11 @@ class ResponseGenerator:
                 response_prompt(review_text=review.review_text, star_rating=review.star_rating, reviewer_name=review.reviewer_name,
                                 business_name=review.business_name, business_category=review.business_category, context=context,
                                 guidelines=guidelines, language=language, previous_store=previous_store, previous_brand=previous_brand,
-                                at_risk=at_risk, avoid=avoid, feedback=feedback),
+                                at_risk=at_risk, avoid=avoid, feedback=feedback, used_openers=used_openers, used_vocabulary=used_vocabulary),
                 GeneratedResponse,
             )
             outcome.last_text = draft.response.strip()
-            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language)
+            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language, used_openers)
             if not verdict.passed:
                 outcome.last_issues = verdict.issues
                 feedback = "; ".join(verdict.issues)

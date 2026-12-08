@@ -11,3 +11,4 @@ dist/
 *.tmp.xlsx
 ~$*.xlsx
 data/
+eval/pytest.xml

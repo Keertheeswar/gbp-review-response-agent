@@ -59,13 +59,17 @@ def response_prompt(
     at_risk: list[str],
     avoid: list[str],
     feedback: str,
+    used_openers: list[str] | None = None,
+    used_vocabulary: list[str] | None = None,
 ) -> str:
     rating = "not provided" if star_rating is None else f"{star_rating:g} / 5"
+    name_line = (f"{reviewer_name} (use the first name only if it is a real-looking name, otherwise do not address by name)" if reviewer_name.strip()
+                 else "not provided: do NOT address the customer by any name; names in previous replies belong to other customers")
     sections = [
         f"""Brand Name: {guidelines.brand_name}
 Business Name: {business_name or guidelines.brand_name}
 Business Category: {business_category or 'not provided'}
-Reviewer Name: {reviewer_name or 'not provided'} (use the first name only if it is a real-looking name, otherwise do not address by name)
+Reviewer Name: {name_line}
 Star Rating: {rating}
 Review Sentiment: {context.sentiment}
 Review Language: {context.language}
@@ -80,7 +84,8 @@ BRAND COMMUNICATION GUIDELINES:
 - Tone: {guidelines.tone}
 - Mention the business name naturally: {'yes' if guidelines.mention_business_name else 'no'}
 - If the customer needs follow-up, the only contact you may point to is: {guidelines.contact_channel}
-- Optional vocabulary (at most one, only if natural): {', '.join(guidelines.vocabulary) or 'none'}
+- Optional vocabulary (at most one, only if natural): {', '.join(v for v in guidelines.vocabulary if v not in (used_vocabulary or [])) or 'none'}
+- Vocabulary already used in recent replies (do not use again): {', '.join(used_vocabulary or []) or 'none'}
 - Never use these phrases: {'; '.join(guidelines.banned_phrases) or 'none'}
 - Sign-off: {guidelines.sign_off or 'none'}
 - Brand instructions: {guidelines.instructions.strip() or 'none'}
@@ -92,6 +97,8 @@ BRAND COMMUNICATION GUIDELINES:
         sections.append("PREVIOUS REPLIES FROM OTHER STORES OF THIS BRAND (do not reuse their phrasing either):\n" + _bullets(previous_brand))
     if at_risk:
         sections.append("REPLIES THIS BRAND ALREADY GAVE TO REVIEWS LIKE THIS ONE (closest by meaning and wording; yours must not read like any of them):\n" + _bullets(at_risk))
+    if used_openers:
+        sections.append("OPENINGS ALREADY USED BY THIS BRAND (your reply must not start with any of these words): " + "; ".join(f"'{o}'" for o in used_openers))
     if avoid:
         sections.append("YOUR EARLIER DRAFTS WERE TOO SIMILAR TO THESE EXISTING REPLIES. Do not reuse any of their sentences or openings; change or drop the greeting, change the order of ideas and the closing, and make the reply shorter:\n" + _bullets(avoid))
     if feedback:

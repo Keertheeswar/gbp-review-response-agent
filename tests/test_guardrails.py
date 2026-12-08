@@ -75,3 +75,9 @@ def test_injected_promo_codes_and_percent_offers_are_rejected() -> None:
     issues = check_response("Use code SAVE50 for 50% off your next visit!", GUIDELINES, 400).issues
     assert sum("compensation" in i for i in issues) == 2
     assert check_response("Our dress code is casual and 50 guests fit comfortably.", GUIDELINES, 400).passed
+
+
+def test_reply_that_opens_like_a_previous_reply_is_rejected() -> None:
+    used = ["great to hear", "thank you meena"]
+    assert "starts like a previous reply: 'great to hear'" in check_response("Great to hear you liked it!", GUIDELINES, 400, used_openers=used).issues
+    assert check_response("Lovely to hear you liked it!", GUIDELINES, 400, used_openers=used).passed
