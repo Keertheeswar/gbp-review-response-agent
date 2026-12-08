@@ -72,7 +72,7 @@ gbp-review-response-agent/
 │   ├── excel_io.py    Input parsing and validation, report writing, reading approvals back from Excel
 │   ├── evaluation.py  Golden-set scoring + independent guardrail re-check of every published reply
 │   └── cli.py         generate · approve · reject · apply-approvals · publish · export · list · eval · check
-└── tests/             78 unit tests with a fake LLM and fake embedder (no model needed)
+└── tests/             89 unit tests with a fake LLM and fake embedder (no model needed)
 ```
 
 ## Setup
@@ -148,7 +148,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 ### Tests
 
 ```bash
-pytest        # 78 tests, ~1 s, no model required
+pytest        # 89 tests, ~1 s, no model required
 pip install ruff && ruff check .   # lint (config in pyproject.toml)
 ```
 
