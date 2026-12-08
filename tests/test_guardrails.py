@@ -59,7 +59,8 @@ def test_reply_that_echoes_the_review_is_rejected() -> None:
 
 
 def test_promise_patterns_cover_free_items_and_contractions() -> None:
-    for text in ("Let's make it up to you with a free slice!", "Your next pizza is on the house.", "Dessert's on us next time.", "We'll replace it right away."):
+    for text in ("Let's make it up to you with a free slice!", "Your next pizza is on the house.", "Dessert's on us next time.", "We'll replace it right away.",
+                 "We will ensure this is addressed immediately."):
         assert any("compensation" in issue for issue in check_response(text, GUIDELINES, 400).issues), text
     assert check_response("Please feel free to reach out to the store manager.", GUIDELINES, 400).passed
     assert check_response("Our team is free from 10 am; drop in any time.", GUIDELINES, 400).passed

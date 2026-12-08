@@ -26,6 +26,7 @@ PROMISE_PATTERNS = [
     r"\bguarantee\w*",
     r"\bwe\s*(?:'ll|will|shall|promise\s+to)\s+(?:replace|refund|fix|repair|reverse|waive|credit|send)\b",
     r"\bwill\s+(?:definitely|surely|certainly)\s+(?:be\s+)?(?:resolved|fixed|replaced|refunded)\b",
+    r"\b(?:will|'ll)\s+(?:ensure|make\s+sure|see\s+to\s+it)\b",  # commits the business to an outcome
 ]
 # Replies must never argue or blame the customer.
 ARGUMENTATIVE_PATTERNS = [

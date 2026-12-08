@@ -22,7 +22,7 @@ class Settings:
 
     base_url: str = "http://localhost:11434/v1"
     api_key: str = "ollama"
-    model: str = "qwen2.5:7b"
+    model: str = "gemma3:4b"
     embedding_model: str = "nomic-embed-text"
     timeout_seconds: float = 600.0  # a 7B model on CPU can need several minutes per call
     max_retries: int = 3
