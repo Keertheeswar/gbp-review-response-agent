@@ -1,15 +1,17 @@
-"""Command-line interface: generate → approve/reject → publish → export."""
+"""Command-line interface: generate → approve/reject → publish → export, plus eval against the golden set."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
+import pandas as pd
 import typer
 
 from .approvals import apply_decision
 from .brands import load_brands
-from .config import DEFAULT_BRANDS_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
+from .config import DEFAULT_BRANDS_PATH, DEFAULT_GOLDEN_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
+from .evaluation import evaluate, load_golden, write_report
 from .excel_io import Decision, read_approvals, read_reviews, write_results
 from .generator import ResponseGenerator
 from .history import ResponseHistory, ResponseRecord
@@ -171,6 +173,24 @@ def list_cmd(
         typer.echo(f"   reply  : {r.response[:160]}")
         if r.approval_reason:
             typer.echo(f"   reason : {r.approval_reason}")
+
+
+@app.command(name="eval")
+def eval_(
+    results: Path = typer.Option(..., "--results", "-r", exists=True, dir_okay=False, help="Excel written by `generate`, `publish` or `export`"),
+    golden: Path = typer.Option(DEFAULT_GOLDEN_PATH, "--golden", "-g", exists=True, help="Golden expectations YAML"),
+    out_dir: Path = typer.Option(Path("eval"), "--out", help="Where report.json and REPORT.md are written"),
+    brands_file: Path = typer.Option(DEFAULT_BRANDS_PATH, "--brands", exists=True),
+    settings_file: Path = typer.Option(DEFAULT_SETTINGS_PATH, "--settings", exists=True),
+) -> None:
+    """Score a run output against the golden set and re-check every reply with the guardrails (no model needed)."""
+    config = EngineConfig.load(settings_file)
+    report = evaluate(pd.read_excel(results), load_golden(golden), load_brands(brands_file), config.uniqueness_threshold, config.max_response_chars)
+    for key, value in report.metrics.items():
+        typer.echo(f"{key:<30} {value:.1%}" if isinstance(value, float) and not key.startswith("uniqueness_group_m") else f"{key:<30} {value}")
+    for miss in report.misses:
+        typer.echo(f"  miss: {miss}")
+    typer.echo(f"Report -> {write_report(report, out_dir, str(results))}")
 
 
 @app.command()

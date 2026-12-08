@@ -61,6 +61,5 @@ class GeneratedResponse(BaseModel):
     """Step 2 output: the reply itself plus the model's own assessment."""
 
     response: str = Field(min_length=1)
-    language: str
     contextual_relevance: float = Field(ge=0.0, le=1.0, description="How specifically the reply addresses the review")
     reasoning: str = Field(default="", description="Why this reply fits the review and brand")

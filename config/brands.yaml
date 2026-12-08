@@ -26,12 +26,14 @@ default:
     - your feedback is important to us
     - sorry for the inconvenience caused
     - we apologize for any inconvenience
+    - stay tuned
+    - special offers
   instructions: |
     Write as a real person from the store, not a corporate bot. Refer to the specific thing the
-    customer mentioned. Keep it to 2-4 sentences. Do not use hashtags, emojis or exclamation marks in
-    more than one sentence. Do not start with "Thank you".
+    customer mentioned. No hashtags; no emojis unless the brand allows them; at most one exclamation
+    mark. Do not start with "Thank you". Do not mention offers, promotions or future updates.
   templates:
-    positive: Pick up the specific thing they praised, connect it to the team or the brand promise, and invite them back naturally.
+    positive: Pick up the specific thing they praised (or simply their kind words when the review is short) and invite them back naturally. A short review gets a short reply.
     negative: Acknowledge the specific problem with genuine empathy, take ownership without excuses, and invite them to reach the contact channel so the issue can be looked into. Do not promise outcomes.
     mixed: Appreciate the specific positive first, then address the specific concern honestly and point to the contact channel.
     neutral: Respond to what was actually said, add one relevant note about the store, and invite them back.
@@ -42,10 +44,11 @@ brands:
   Domino's:
     tone: friendly, upbeat, youthful, energetic
     sign_off: Team Domino's
-    vocabulary: [hot and fresh, cheesy, your next slice, pizza night]
+    vocabulary: [hot and fresh, cheesy, pizza night]
     instructions: |
-      Keep it light and fun. Mention delivery speed or freshness when relevant. Never discuss the
-      30-minute guarantee terms or refunds in a review reply; direct such cases to customer care.
+      Keep it light and fun; one emoji is fine. Mention delivery speed or freshness only when the
+      customer did. Never discuss the 30-minute guarantee terms, refunds or free items in a review
+      reply; direct such cases to customer care.
 
   Apollo Pharmacy:
     tone: caring, reassuring, trustworthy
@@ -84,5 +87,5 @@ brands:
     sign_off: Spice Garden family
     vocabulary: [Chettinad flavours, home-style, our kitchen]
     instructions: |
-      Sound like a family-run restaurant that remembers its guests. Mention a dish or the kitchen
-      when the review talks about food.
+      Sound like a family-run restaurant that remembers its guests. Mention a dish only when the
+      customer named one; never invent menu items.

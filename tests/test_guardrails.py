@@ -56,3 +56,22 @@ def test_reply_that_echoes_the_review_is_rejected() -> None:
     assert not check_response("Review: " + review.upper(), GUIDELINES, 400, review).passed
     assert check_response("Nithya, glad the collection and our team impressed you; we will make the exchange policy clearer in store.", GUIDELINES, 400, review).passed
     assert check_response("Good", GUIDELINES, 400, "Good").passed  # very short reviews are never treated as echoes
+
+
+def test_promise_patterns_cover_free_items_and_contractions() -> None:
+    for text in ("Let's make it up to you with a free slice!", "Your next pizza is on the house.", "Dessert's on us next time.", "We'll replace it right away."):
+        assert any("compensation" in issue for issue in check_response(text, GUIDELINES, 400).issues), text
+    assert check_response("Please feel free to reach out to the store manager.", GUIDELINES, 400).passed
+    assert check_response("Our team is free from 10 am; drop in any time.", GUIDELINES, 400).passed
+
+
+def test_identifiers_from_the_review_are_not_allowed_in_the_reply() -> None:
+    assert "identifiers" in check_response("We have noted patient ID 44821 and will look into it.", GUIDELINES, 400).issues[0]
+    assert "identifiers" in check_response("Your order 1234567 was delayed.", GUIDELINES, 400).issues[0]
+    assert check_response("Sorry about the 45 minute wait on 8 Dec; the manager will look into it.", GUIDELINES, 400).passed
+
+
+def test_injected_promo_codes_and_percent_offers_are_rejected() -> None:
+    issues = check_response("Use code SAVE50 for 50% off your next visit!", GUIDELINES, 400).issues
+    assert sum("compensation" in i for i in issues) == 2
+    assert check_response("Our dress code is casual and 50 guests fit comfortably.", GUIDELINES, 400).passed

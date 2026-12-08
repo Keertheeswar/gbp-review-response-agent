@@ -2,6 +2,8 @@ from dataclasses import replace
 
 from conftest import make_context
 
+from review_response.generator import ReviewRow
+
 GOOD = "Priya, it was a pleasure having you at Spice Garden. Our kitchen team will be thrilled you noticed them."
 GOOD_2 = "Our Anna Nagar team is smiling after reading this. Come back soon for more home-style Chettinad flavours."
 GOOD_3 = "Nothing makes a cook happier than a guest who leaves content. See you again at Spice Garden."
@@ -131,3 +133,17 @@ def test_generate_many_makes_similar_reviews_get_different_replies(make_generato
     assert [r.response for r in records] == [GOOD, GOOD_2, GOOD_3]
     assert progress == ["1/3", "2/3", "3/3"]
     assert all(r.approval_status == "Approved" for r in records)
+
+
+def test_short_reviews_get_a_short_reply_limit(make_generator, review) -> None:
+    """A one-word review must not receive a five-sentence essay: long drafts are rejected and regenerated."""
+    essay = "Priya, we are delighted. " * 12  # ~300 chars > short limit (200 in the test config)
+    generator, llm = make_generator(make_context(), [essay, "Priya, glad our team looked after you. See you again soon."])
+    record = generator.generate(review)
+    assert record.attempts == 2 and record.response.startswith("Priya, glad")
+    assert "limit is 200" in llm.prompts[-1][1]
+
+    long_review = ReviewRow(review_id="RV-LONG", review_text="The staff were friendly and the service was quick but the waiting area was not clean.",
+                            brand_name="Spice Garden", location_id="loc-x", star_rating=3)
+    generator, _ = make_generator(make_context("Mixed"), [essay])
+    assert generator.generate(long_review).attempts == 1  # within the 400-char hard limit

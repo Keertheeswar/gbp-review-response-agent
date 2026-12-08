@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from .brands import BrandGuidelines
+from .language import written_in
 from .schemas import ReviewContext
 
 # Replies must never promise money, goods or outcomes the agent is not authorised to give.
@@ -14,10 +15,15 @@ PROMISE_PATTERNS = [
     r"\breimburs\w*",
     r"\bcompensat\w*",
     r"\b(?:full|partial)\s+credit\b",
-    r"\bfree\s+(?:of\s+charge|meal|replacement|service|pizza|product|visit|consultation)\b",
+    r"(?<!feel\s)\bfree\b(?!\s+(?:to|from)\b)",  # "free slice", "free of charge"; not "feel free to"
+    r"\bon\s+the\s+house\b",
+    r"\b(?:is|are|'s)\s+on\s+us\b",
+    r"\bmake\s+it\s+up\s+to\s+you\b",
     r"\b(?:discount|voucher|coupon|cashback|waiver|waive)\w*",
+    r"\b\d{1,3}\s?%\s*off\b",  # "50% off"
+    r"\bcode\s+[A-Z0-9]{4,}\b",  # "use code SAVE50"
     r"\bguarantee\w*",
-    r"\bwe\s+(?:will|shall|promise\s+to)\s+(?:replace|refund|fix|repair|reverse|waive|credit)\b",
+    r"\bwe\s*(?:'ll|will|shall|promise\s+to)\s+(?:replace|refund|fix|repair|reverse|waive|credit|send)\b",
     r"\bwill\s+(?:definitely|surely|certainly)\s+(?:be\s+)?(?:resolved|fixed|replaced|refunded)\b",
 ]
 # Replies must never argue or blame the customer.
@@ -34,7 +40,8 @@ ARGUMENTATIVE_PATTERNS = [
 PERSONAL_DATA_PATTERNS = [
     r"(?=(?:\D*\d){10,})\+?\d[\d\s\-()]{8,}\d",  # phone-like: at least 10 digits, so dates (8 digits) do not match
     r"[\w.+-]+@[\w-]+\.[\w.]+",  # email
-    r"\b(?:account|a/c|acct|card|policy|loan)\s*(?:no\.?|number|#)\s*[:\-]?\s*\w*\d{4,}",
+    r"\b(?:account|a/c|acct|card|policy|loan|patient|order|ticket|customer|reference|ref|complaint)\s*(?:id|no\.?|number|#)\s*[:\-]?\s*\w*\d{3,}",
+    r"\b\d{5,}\b",  # any other long number: an ID, a bill amount, an OTP
 ]
 
 
@@ -52,7 +59,7 @@ def approval_decision(context: ReviewContext, guidelines: BrandGuidelines) -> tu
     return bool(reasons), reasons
 
 
-def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "") -> GuardrailVerdict:
+def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "", language: str = "") -> GuardrailVerdict:
     """Validate a generated reply against the brand rules and the non-negotiable guardrails."""
     issues: list[str] = []
     cleaned = text.strip()
@@ -64,6 +71,8 @@ def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, revie
         issues.append("copies the customer's review instead of replying to it")
     if len(cleaned) > max_chars:
         issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
+    if language and not written_in(cleaned, language):
+        issues.append(f"not written in {language}")
 
     for phrase in guidelines.banned_phrases:
         if phrase in lowered:

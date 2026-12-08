@@ -11,9 +11,19 @@ max_regenerations: 3
 # to the model so it can deliberately vary wording and structure.
 history_recent_per_scope: 5
 
+# How many previous replies most at risk of being repeated for THIS review are shown as well. They are found
+# by hybrid retrieval: embedding kNN (meaning) + BM25 (wording) over the brand's history, fused by reciprocal
+# rank fusion, so a reply from weeks ago that answered the same kind of review is surfaced, not just recent ones.
+history_similar_per_review: 3
+
 # Sentiments that may be auto-approved when no guardrail flag is raised. Everything else waits for
 # human approval. Brands can further restrict this in brands.yaml (approval.require_for_sentiments).
 auto_approve_sentiments: [Positive, Neutral]
 
 # Hard length limit for a reply (GBP allows up to 4096 characters; short replies read better).
-max_response_chars: 700
+max_response_chars: 600
+
+# A review of at most `short_review_words` words ("Good", "Nice service") gets a reply of at most
+# `short_reply_max_chars` characters, so one-word reviews never receive five-sentence essays.
+short_review_words: 5
+short_reply_max_chars: 320

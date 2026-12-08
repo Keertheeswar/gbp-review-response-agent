@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .retrieval import Candidate, most_at_risk
+
 log = logging.getLogger(__name__)
 
 
@@ -156,15 +158,12 @@ class ResponseHistory:
         Rows embedded with a different model (different vector length) are ignored, so changing
         ``LLM_EMBEDDING_MODEL`` degrades gracefully instead of crashing the batch.
         """
-        rows = self._db.execute(
-            "SELECT review_id, response, location_id, embedding FROM responses WHERE embedding IS NOT NULL "
-            "AND review_id <> ? AND ((location_id = ? AND location_id <> '') OR (lower(brand_name) = lower(?) AND brand_name <> '')) "
-            "ORDER BY review_id",
-            [exclude_review_id, location_id, brand_name],
-        ).fetchall()
+        rows = self._scope_rows(brand_name, location_id, exclude_review_id)
         query = np.asarray(embedding, dtype=np.float32)
         matches, skipped = [], 0
         for row in rows:
+            if not row["embedding"]:
+                continue
             stored = np.frombuffer(row["embedding"], dtype=np.float32)
             if stored.shape != query.shape:
                 skipped += 1
@@ -177,6 +176,27 @@ class ResponseHistory:
             return None
         # highest similarity wins; on a tie prefer the same store, then the first review id (rows are ordered)
         return max(matches, key=lambda m: (m.similarity, m.scope == "store"))
+
+    def at_risk_responses(self, review_text: str, review_embedding: list[float], brand_name: str, location_id: str, k: int, exclude_review_id: str = "") -> list[str]:
+        """Previous replies of the brand most likely to be repeated for this review: hybrid kNN (review embedding
+        vs stored reply embeddings) + BM25 (review wording vs stored review + reply wording), fused by RRF."""
+        query = np.asarray(review_embedding, dtype=np.float32) if review_embedding else None
+        candidates, responses = [], {}
+        for row in self._scope_rows(brand_name, location_id, exclude_review_id):
+            stored = np.frombuffer(row["embedding"], dtype=np.float32) if row["embedding"] else None
+            comparable = stored if (stored is not None and query is not None and stored.shape == query.shape) else None
+            candidates.append(Candidate(row["review_id"], f"{row['review_text']} {row['response']}", comparable))
+            responses[row["review_id"]] = row["response"]
+        return [responses[c.review_id] for c in most_at_risk(review_text, query, candidates, k)]
+
+    def _scope_rows(self, brand_name: str, location_id: str, exclude_review_id: str) -> list[sqlite3.Row]:
+        """Stored replies of this store or any store of the brand (ordered by review id for determinism)."""
+        return self._db.execute(
+            "SELECT review_id, review_text, response, location_id, embedding FROM responses WHERE response <> '' "
+            "AND review_id <> ? AND ((location_id = ? AND location_id <> '') OR (lower(brand_name) = lower(?) AND brand_name <> '')) "
+            "ORDER BY review_id",
+            [exclude_review_id, location_id, brand_name],
+        ).fetchall()
 
 
 def _to_sql(value: object) -> object:

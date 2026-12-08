@@ -33,7 +33,7 @@ class FakeLLM:
             return self.context.model_copy(deep=True)  # type: ignore[return-value]
         if not self.drafts:
             raise LLMError("fake model ran out of scripted drafts")
-        return GeneratedResponse(response=self.drafts.pop(0), language="English", contextual_relevance=0.9)  # type: ignore[return-value]
+        return GeneratedResponse(response=self.drafts.pop(0), contextual_relevance=0.9)  # type: ignore[return-value]
 
 
 class FakeEmbedder:
@@ -60,7 +60,7 @@ def brands() -> BrandBook:
 
 @pytest.fixture
 def config() -> EngineConfig:
-    return EngineConfig(uniqueness_threshold=0.85, max_regenerations=2, history_recent_per_scope=3, max_response_chars=400)
+    return EngineConfig(uniqueness_threshold=0.85, max_regenerations=2, history_recent_per_scope=3, max_response_chars=400, short_reply_max_chars=200)
 
 
 @pytest.fixture

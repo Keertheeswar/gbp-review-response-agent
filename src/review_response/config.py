@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BRANDS_PATH = PACKAGE_ROOT / "config" / "brands.yaml"
 DEFAULT_SETTINGS_PATH = PACKAGE_ROOT / "config" / "settings.yaml"
+DEFAULT_GOLDEN_PATH = PACKAGE_ROOT / "eval" / "golden.yaml"
 DEFAULT_DB_PATH = PACKAGE_ROOT / "data" / "history.db"
 
 
@@ -58,8 +59,11 @@ class EngineConfig:
     uniqueness_threshold: float = 0.85  # max allowed cosine similarity to any previous response
     max_regenerations: int = 3  # extra attempts when a response is too similar or fails a guardrail
     history_recent_per_scope: int = 5  # previous responses shown to the model per scope (store / brand)
+    history_similar_per_review: int = 3  # previous replies most at risk of repetition (hybrid kNN + BM25) shown to the model
     auto_approve_sentiments: tuple[str, ...] = ("Positive", "Neutral")
-    max_response_chars: int = 700
+    max_response_chars: int = 600  # hard limit for any reply
+    short_review_words: int = 5  # a review with at most this many words is "short" ("Good", "Nice service")
+    short_reply_max_chars: int = 320  # ...and gets a proportionally short reply
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> EngineConfig:
@@ -70,6 +74,9 @@ class EngineConfig:
             uniqueness_threshold=float(data.get("uniqueness_threshold", cls.uniqueness_threshold)),
             max_regenerations=int(data.get("max_regenerations", cls.max_regenerations)),
             history_recent_per_scope=int(data.get("history_recent_per_scope", cls.history_recent_per_scope)),
+            history_similar_per_review=int(data.get("history_similar_per_review", cls.history_similar_per_review)),
             auto_approve_sentiments=tuple(str(s).strip().title() for s in data.get("auto_approve_sentiments", list(cls.auto_approve_sentiments))),
             max_response_chars=int(data.get("max_response_chars", cls.max_response_chars)),
+            short_review_words=int(data.get("short_review_words", cls.short_review_words)),
+            short_reply_max_chars=int(data.get("short_reply_max_chars", cls.short_reply_max_chars)),
         )

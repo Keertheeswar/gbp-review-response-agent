@@ -12,6 +12,7 @@ from .brands import BrandBook, BrandGuidelines
 from .config import EngineConfig
 from .guardrails import approval_decision, check_response
 from .history import ResponseHistory, ResponseRecord
+from .language import detect_language
 from .llm import Embedder, JsonLLM
 from .prompts import ANALYSIS_SYSTEM, RESPONSE_SYSTEM, analysis_prompt, response_prompt
 from .rating import MISMATCH, rating_consistency, sentiment_from_rating
@@ -41,7 +42,6 @@ class ReviewRow:
 @dataclass
 class _Candidate:
     text: str
-    language: str
     relevance: float
     embedding: list[float]
     similarity: float  # highest cosine similarity to any previous reply of the store/brand
@@ -154,6 +154,8 @@ class ResponseGenerator:
         """Steps 3-4: show the model previous replies, then draft until a reply passes the guardrails
         and is dissimilar enough from store/brand history (bounded by ``max_regenerations``)."""
         previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope)
+        at_risk = self._at_risk_replies(review, exclude=set(previous_store) | set(previous_brand))
+        max_chars = self._reply_limit(review.review_text)
         outcome = _Drafting()
         avoid: list[str] = []
         feedback = ""
@@ -164,11 +166,11 @@ class ResponseGenerator:
                 response_prompt(review_text=review.review_text, star_rating=review.star_rating, reviewer_name=review.reviewer_name,
                                 business_name=review.business_name, business_category=review.business_category, context=context,
                                 guidelines=guidelines, language=language, previous_store=previous_store, previous_brand=previous_brand,
-                                avoid=avoid, feedback=feedback),
+                                at_risk=at_risk, avoid=avoid, feedback=feedback),
                 GeneratedResponse,
             )
             outcome.last_text = draft.response.strip()
-            verdict = check_response(outcome.last_text, guidelines, self.config.max_response_chars, review.review_text)
+            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language)
             if not verdict.passed:
                 outcome.last_issues = verdict.issues
                 feedback = "; ".join(verdict.issues)
@@ -178,7 +180,7 @@ class ResponseGenerator:
             embedding = self.embedder.embed(outcome.last_text)
             match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
             similarity = match.similarity if match else 0.0
-            candidate = _Candidate(outcome.last_text, normalize_language(draft.language) or language, draft.contextual_relevance, embedding, similarity)
+            candidate = _Candidate(outcome.last_text, draft.contextual_relevance, embedding, similarity)
             if outcome.best is None or candidate.similarity < outcome.best.similarity:
                 outcome.best = candidate
             outcome.last_issues = []
@@ -189,6 +191,21 @@ class ResponseGenerator:
             feedback = f"too similar (cosine {similarity:.2f}) to an existing reply; threshold is {self.config.uniqueness_threshold}"
         return outcome
 
+    def _at_risk_replies(self, review: ReviewRow, exclude: set[str]) -> list[str]:
+        """Hybrid retrieval (embedding kNN + BM25) of the brand's replies most likely to be repeated for this review."""
+        if self.config.history_similar_per_review <= 0 or not review.review_text.strip():
+            return []
+        query = self.embedder.embed(review.review_text)
+        found = self.history.at_risk_responses(review.review_text, query, review.brand_name, review.location_id,
+                                               self.config.history_similar_per_review, exclude_review_id=review.review_id)
+        return [text for text in found if text not in exclude]  # already shown as "recent": do not repeat the quote
+
+    def _reply_limit(self, review_text: str) -> int:
+        """Short reviews ("Good", "Nice service") get a short reply; everything else the configured hard limit."""
+        if len(review_text.split()) <= self.config.short_review_words:
+            return min(self.config.max_response_chars, self.config.short_reply_max_chars)
+        return self.config.max_response_chars
+
     def _run(self, review: ReviewRow, record: ResponseRecord) -> None:
         guidelines = self.brands.get(review.brand_name)
 
@@ -196,7 +213,9 @@ class ResponseGenerator:
         context = self._analyze(review)
         record.sentiment = context.sentiment
         record.rating_check = rating_consistency(review.star_rating, context.sentiment)
-        language = normalize_language(guidelines.language) or normalize_language(review.language) or normalize_language(context.language) or "English"
+        # Reply language: brand override → input column → the review's script (deterministic) → English.
+        # The model's own language guess (context.language) is informational only: small models mislabel it.
+        language = normalize_language(guidelines.language) or normalize_language(review.language) or detect_language(review.review_text) or "English"
 
         # 2. Pre-generation guardrail: does a human need to approve this one?
         record.approval_required, reasons = approval_decision(context, guidelines)
@@ -220,7 +239,7 @@ class ResponseGenerator:
             record.status, record.error = "Partial", record.guardrail_notes
             return
 
-        record.response, record.language, record.embedding = best.text, best.language, best.embedding
+        record.response, record.language, record.embedding = best.text, language, best.embedding
         record.embedding_model = self.embedder.model_name
         record.uniqueness_score, record.contextual_relevance = round(1 - best.similarity, 4), best.relevance
         if best.similarity > self.config.uniqueness_threshold:
