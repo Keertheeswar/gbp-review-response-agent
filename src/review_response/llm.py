@@ -60,6 +60,32 @@ _TYPOGRAPHIC_CLOSE = re.compile(r"[\u201c\u201d](?=\s*[,}\]:])")  # ” used as 
 _TYPOGRAPHIC_OPEN = re.compile(r"(?<=[{,:\[])(\s*)[\u201c\u201d]")  # “ used as an opening delimiter
 
 
+def example_from_schema(schema: dict, definitions: dict | None = None) -> object:
+    """An example instance of a JSON schema: placeholders built from each field's type and description.
+
+    Small models sometimes echo a raw schema back ({"properties": ...}) instead of filling it; showing the
+    shape they must produce, with the field meaning as the placeholder, removes that failure mode.
+    """
+    definitions = definitions if definitions is not None else schema.get("$defs", {})
+    if "$ref" in schema:
+        return example_from_schema(definitions[schema["$ref"].rsplit("/", 1)[-1]], definitions)
+    if "enum" in schema:
+        return schema["enum"][0]
+    for option in schema.get("anyOf", []):  # Optional[X] → use X
+        if option.get("type") != "null":
+            return example_from_schema(option, definitions)
+    kind = schema.get("type")
+    if kind == "object":
+        return {name: example_from_schema(prop, definitions) for name, prop in schema.get("properties", {}).items()}
+    if kind == "array":
+        return [example_from_schema(schema.get("items", {}), definitions)]
+    if kind == "boolean":
+        return False
+    if kind in ("number", "integer"):
+        return 0
+    return f"<{schema.get('description', 'text')}>"
+
+
 def extract_json(text: str) -> str:
     """Return the JSON object embedded in ``text`` (tolerates markdown fences, chatter and typographic quotes).
 
@@ -94,9 +120,10 @@ class LLMClient:
     def complete_json(self, system: str, user: str, schema: type[T]) -> T:
         """Ask the model for a JSON object and validate it against ``schema``."""
         json_schema = compact_schema(schema.model_json_schema())
-        schema_hint = json.dumps(json_schema, separators=(",", ":"))
+        shape = json.dumps(example_from_schema(json_schema), ensure_ascii=False)
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": f"{system}\n\nRespond with a single JSON object matching this JSON schema:\n{schema_hint}"},
+            {"role": "system", "content": f"{system}\n\nRespond with a single JSON object of exactly this shape, with real values "
+                                          f"(placeholders describe each field; the JSON schema is {json.dumps(json_schema, separators=(',', ':'))}):\n{shape}"},
             {"role": "user", "content": user},
         ]
         last_error: Exception | None = None
@@ -109,7 +136,7 @@ class LLMClient:
                 log.warning("Invalid JSON from model (attempt %s/%s): %s", attempt, self.settings.max_retries, exc)
                 messages += [
                     {"role": "assistant", "content": text},
-                    {"role": "user", "content": f"That was not valid. Error: {exc}\nReturn only the corrected JSON object."},
+                    {"role": "user", "content": f"That was not valid. Error: {exc}\nReturn only the corrected JSON object with real values, shaped like:\n{shape}"},
                 ]
             except APIError as exc:
                 last_error = exc

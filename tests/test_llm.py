@@ -8,7 +8,7 @@ from openai import APIConnectionError, AuthenticationError, BadRequestError, Int
 from pydantic import BaseModel
 
 from review_response.config import Settings
-from review_response.llm import LLMClient, LLMError, compact_schema, extract_json, is_retryable
+from review_response.llm import LLMClient, LLMError, compact_schema, example_from_schema, extract_json, is_retryable
 
 
 class Pong(BaseModel):
@@ -141,3 +141,27 @@ def test_extract_json_repairs_typographic_quotes_used_as_delimiters() -> None:
     nested = '{“a”: “x”, "b": "He said “hi” to us", "c": [“y”]}'
     assert json.loads(extract_json(nested)) == {"a": "x", "b": "He said “hi” to us", "c": ["y"]}
     assert extract_json('{"a": "already fine”"}') == '{"a": "already fine”"}'  # valid JSON is returned untouched
+
+
+def test_example_from_schema_builds_a_placeholder_instance() -> None:
+    class Inner(BaseModel):
+        flag: bool = False
+
+    class Outer(BaseModel):
+        text: str
+        score: float
+        items: list[str]
+        inner: Inner
+        mode: str | None = None
+
+    example = example_from_schema(compact_schema(Outer.model_json_schema()))
+    assert example == {"text": "<text>", "score": 0, "items": ["<text>"], "inner": {"flag": False}, "mode": "<text>"}
+
+
+def test_prompt_shows_the_shape_and_corrections_repeat_it(client: LLMClient, monkeypatch) -> None:
+    replies = iter(['{"properties": {"ok": {"type": "boolean"}}}', '{"ok": true}'])
+    seen = []
+    monkeypatch.setattr(client, "_chat", lambda messages, *_: seen.append(list(messages)) or next(replies))
+    assert client.complete_json("sys", "user", Pong).ok is True
+    assert 'exactly this shape' in seen[0][0]["content"] and '{"ok": false}' in seen[0][0]["content"]
+    assert 'shaped like:\n{"ok": false}' in seen[-1][-1]["content"]
