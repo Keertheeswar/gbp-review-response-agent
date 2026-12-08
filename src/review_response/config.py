@@ -26,6 +26,8 @@ class Settings:
     embedding_model: str = "nomic-embed-text"
     timeout_seconds: float = 600.0  # a 7B model on CPU can need several minutes per call
     max_retries: int = 3
+    max_tokens: int = 1024  # hard cap per completion: stops a model that fails to close its JSON from running for minutes
+    json_mode: str = "object"  # "object": response_format=json_object (default); "schema": grammar-enforced json_schema
     temperature: float = 0.7  # higher than an analysis task: variety is a requirement here
     db_path: Path = DEFAULT_DB_PATH
     gbp_access_token: str = ""
@@ -35,6 +37,10 @@ class Settings:
             raise ValueError("LLM_MAX_RETRIES must be at least 1")
         if self.timeout_seconds <= 0:
             raise ValueError("LLM_TIMEOUT_SECONDS must be positive")
+        if self.max_tokens <= 0:
+            raise ValueError("LLM_MAX_TOKENS must be positive")
+        if self.json_mode not in ("object", "schema"):
+            raise ValueError("LLM_JSON_MODE must be 'object' or 'schema'")
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> Settings:
@@ -46,6 +52,8 @@ class Settings:
             embedding_model=os.getenv("LLM_EMBEDDING_MODEL", cls.embedding_model),
             timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", cls.timeout_seconds)),
             max_retries=int(os.getenv("LLM_MAX_RETRIES", cls.max_retries)),
+            max_tokens=int(os.getenv("LLM_MAX_TOKENS", cls.max_tokens)),
+            json_mode=os.getenv("LLM_JSON_MODE", cls.json_mode).strip().lower(),
             temperature=float(os.getenv("LLM_TEMPERATURE", cls.temperature)),
             db_path=Path(os.getenv("HISTORY_DB", str(cls.db_path))),
             gbp_access_token=os.getenv("GBP_ACCESS_TOKEN", ""),

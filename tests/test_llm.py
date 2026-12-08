@@ -85,6 +85,7 @@ def test_settings_validation() -> None:
 
 
 def test_schema_enforcement_is_requested_then_falls_back_when_rejected(client: LLMClient, monkeypatch) -> None:
+    client._schema_enforced = True  # LLM_JSON_MODE=schema
     formats = []
 
     def create(messages, response_format):
@@ -100,6 +101,7 @@ def test_schema_enforcement_is_requested_then_falls_back_when_rejected(client: L
 
 
 def test_schema_enforcement_passes_the_model_schema(client: LLMClient, monkeypatch) -> None:
+    client._schema_enforced = True  # LLM_JSON_MODE=schema
     seen = []
     monkeypatch.setattr(client, "_create", lambda messages, response_format: seen.append(response_format) or '{"ok": true}')
     client.complete_json("sys", "user", Pong)
@@ -110,3 +112,22 @@ def test_schema_enforcement_passes_the_model_schema(client: LLMClient, monkeypat
 def test_compact_schema_strips_titles_only() -> None:
     schema = {"title": "X", "properties": {"a": {"title": "A", "type": "string", "description": "keep"}}, "items": [{"title": "t"}]}
     assert compact_schema(schema) == {"properties": {"a": {"type": "string", "description": "keep"}}, "items": [{}]}
+
+
+def test_default_json_mode_is_json_object_with_a_token_cap(monkeypatch) -> None:
+    client = LLMClient(Settings())
+    seen = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            seen.update(kwargs)
+            return type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": '{"ok": true}'})()})()]})()
+
+    monkeypatch.setattr(client._client.chat, "completions", FakeCompletions())
+    assert client.complete_json("sys", "user", Pong).ok is True
+    assert seen["response_format"] == {"type": "json_object"} and seen["max_tokens"] == 1024
+    assert LLMClient(Settings(json_mode="schema"))._schema_enforced is True
+    with pytest.raises(ValueError):
+        Settings(json_mode="grammar")
+    with pytest.raises(ValueError):
+        Settings(max_tokens=0)

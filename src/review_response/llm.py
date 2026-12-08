@@ -1,9 +1,11 @@
 """Minimal LLM client: validated JSON completions and text embeddings.
 
-Works with any OpenAI-compatible endpoint: Ollama (default), OpenAI, Groq, Gemini, etc.
-The model is asked for a JSON object; the reply is parsed and validated against the requested
-pydantic schema. Invalid replies are sent back to the model with the validation error so it can
-correct itself, up to ``max_retries`` times.
+JSON is requested with ``response_format``. The default mode is ``json_object`` (Ollama's JSON mode, native on
+OpenAI); the reply is validated against the pydantic schema and invalid replies are sent back with the error so
+the model can correct itself, up to ``max_retries`` times. ``LLM_JSON_MODE=schema`` switches to grammar-enforced
+``json_schema`` output, useful for very small models. It is not the default because some models (gemma3 on
+Ollama) close a string with a typographic quote, which the grammar treats as content: the string never ends and
+the model runs to ``max_tokens`` producing junk. ``max_tokens`` caps that cost in either mode.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ class LLMClient:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._schema_enforced = True  # switched off for endpoints that reject response_format=json_schema
+        self._schema_enforced = settings.json_mode == "schema"  # switched off for endpoints that reject json_schema
         self.model_name = settings.embedding_model
         self._client = OpenAI(
             base_url=settings.base_url,
@@ -137,6 +139,7 @@ class LLMClient:
             model=self.settings.model,
             messages=messages,  # type: ignore[arg-type]
             temperature=self.settings.temperature,
+            max_tokens=self.settings.max_tokens,
             response_format=response_format,  # type: ignore[arg-type]
         )
         return response.choices[0].message.content or ""
