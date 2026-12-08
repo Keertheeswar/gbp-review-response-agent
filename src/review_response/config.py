@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -36,7 +36,7 @@ class Settings:
             raise ValueError("LLM_TIMEOUT_SECONDS must be positive")
 
     @classmethod
-    def from_env(cls, env_file: str | Path | None = None) -> "Settings":
+    def from_env(cls, env_file: str | Path | None = None) -> Settings:
         load_dotenv(env_file)
         return cls(
             base_url=os.getenv("LLM_BASE_URL", cls.base_url),
@@ -62,7 +62,7 @@ class EngineConfig:
     max_response_chars: int = 700
 
     @classmethod
-    def load(cls, path: str | Path | None = None) -> "EngineConfig":
+    def load(cls, path: str | Path | None = None) -> EngineConfig:
         path = Path(path or DEFAULT_SETTINGS_PATH)
         data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
         data = data or {}

@@ -2,8 +2,6 @@ from dataclasses import replace
 
 from conftest import make_context
 
-from review_response.schemas import GeneratedResponse, ReviewContext
-
 GOOD = "Priya, it was a pleasure having you at Spice Garden. Our kitchen team will be thrilled you noticed them."
 GOOD_2 = "Our Anna Nagar team is smiling after reading this. Come back soon for more home-style Chettinad flavours."
 GOOD_3 = "Nothing makes a cook happier than a guest who leaves content. See you again at Spice Garden."

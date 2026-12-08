@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
@@ -38,18 +38,19 @@ OUTPUT_COLUMNS = [
 def read_reviews(source: str | Path | IO[bytes]) -> list[ReviewRow]:
     """Read the first sheet into ReviewRow objects. Header names are case-insensitive."""
     frame = _load_sheet(source)
-    rows = []
-    for raw in frame.to_dict(orient="records"):
-        get = lambda key: str(raw.get(key, "")).strip()  # noqa: E731
-        rows.append(
-            ReviewRow(
-                review_id=get("review_id"), review_text=get("review_text"), location_id=get("location_id"),
-                business_name=get("business_name"), brand_name=get("brand_name"), business_category=get("business_category"),
-                star_rating=_to_rating(get("star_rating")), reviewer_name=get("reviewer_name"), review_date=get("review_date"),
-                language=get("language"), sentiment=get("sentiment"),
-            )
-        )
-    return rows
+    return [_to_row(raw) for raw in frame.to_dict(orient="records")]
+
+
+def _to_row(raw: dict[str, object]) -> ReviewRow:
+    def get(key: str) -> str:
+        return str(raw.get(key, "")).strip()
+
+    return ReviewRow(
+        review_id=get("review_id"), review_text=get("review_text"), location_id=get("location_id"),
+        business_name=get("business_name"), brand_name=get("brand_name"), business_category=get("business_category"),
+        star_rating=_to_rating(get("star_rating")), reviewer_name=get("reviewer_name"), review_date=get("review_date"),
+        language=get("language"), sentiment=get("sentiment"),
+    )
 
 
 def _load_sheet(source: str | Path | IO[bytes]) -> pd.DataFrame:
@@ -122,7 +123,7 @@ def read_approvals(source: str | Path | IO[bytes]) -> list[Decision]:
         raise ValueError("approval file needs 'Review ID' and 'Approval Status' columns")
     responses = frame["generated response"] if "generated response" in frame.columns else [""] * len(frame)
     decisions = []
-    for review_id, status, response in zip(frame["review id"], frame["approval status"], responses):
+    for review_id, status, response in zip(frame["review id"], frame["approval status"], responses, strict=True):
         status = status.strip().title()
         if status in ("Approved", "Rejected") and review_id.strip():
             decisions.append(Decision(review_id.strip(), status, str(response).strip()))

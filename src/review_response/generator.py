@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Callable, get_args
+from typing import get_args
 
-from .brands import BrandBook
+from .brands import BrandBook, BrandGuidelines
 from .config import EngineConfig
 from .guardrails import approval_decision, check_response
 from .history import ResponseHistory, ResponseRecord
@@ -44,6 +45,16 @@ class _Candidate:
     relevance: float
     embedding: list[float]
     similarity: float  # highest cosine similarity to any previous reply of the store/brand
+
+
+@dataclass
+class _Drafting:
+    """What the draft loop produced: the best passing candidate (if any) and the last draft's state."""
+
+    best: _Candidate | None = None
+    last_text: str = ""
+    last_issues: list[str] = field(default_factory=list)
+    attempts: int = 0
 
 
 def _is_decided(record: ResponseRecord) -> bool:
@@ -124,6 +135,45 @@ class ResponseGenerator:
             context.sentiment = supplied  # type: ignore[assignment]
         return context
 
+    def _draft(self, review: ReviewRow, context: ReviewContext, guidelines: BrandGuidelines, language: str) -> _Drafting:
+        """Steps 3-4: show the model previous replies, then draft until a reply passes the guardrails
+        and is dissimilar enough from store/brand history (bounded by ``max_regenerations``)."""
+        previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope)
+        outcome = _Drafting()
+        avoid: list[str] = []
+        feedback = ""
+        for attempt in range(1, self.config.max_regenerations + 2):
+            outcome.attempts = attempt
+            draft = self.llm.complete_json(
+                RESPONSE_SYSTEM,
+                response_prompt(review_text=review.review_text, star_rating=review.star_rating, reviewer_name=review.reviewer_name,
+                                business_name=review.business_name, business_category=review.business_category, context=context,
+                                guidelines=guidelines, language=language, previous_store=previous_store, previous_brand=previous_brand,
+                                avoid=avoid, feedback=feedback),
+                GeneratedResponse,
+            )
+            outcome.last_text = draft.response.strip()
+            verdict = check_response(outcome.last_text, guidelines, self.config.max_response_chars)
+            if not verdict.passed:
+                outcome.last_issues = verdict.issues
+                feedback = "; ".join(verdict.issues)
+                log.info("Review %s attempt %s rejected by guardrails: %s", review.review_id, attempt, feedback)
+                continue
+
+            embedding = self.embedder.embed(outcome.last_text)
+            match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
+            similarity = match.similarity if match else 0.0
+            candidate = _Candidate(outcome.last_text, draft.language or language, draft.contextual_relevance, embedding, similarity)
+            if outcome.best is None or candidate.similarity < outcome.best.similarity:
+                outcome.best = candidate
+            outcome.last_issues = []
+            if match is None or similarity <= self.config.uniqueness_threshold:
+                break
+            log.info("Review %s attempt %s too similar (%.2f) to %s reply %s", review.review_id, attempt, similarity, match.scope, match.review_id)
+            avoid.append(match.response)
+            feedback = f"too similar (cosine {similarity:.2f}) to an existing reply; threshold is {self.config.uniqueness_threshold}"
+        return outcome
+
     def _run(self, review: ReviewRow, record: ResponseRecord) -> None:
         guidelines = self.brands.get(review.brand_name)
 
@@ -141,50 +191,16 @@ class ResponseGenerator:
         record.approval_reason = "; ".join(reasons)
         sensitive = bool(context.flags.reasons)
 
-        # 3. Previous replies for this store and for the brand's other stores
-        previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope)
-
-        # 4. Generate → guardrail check → uniqueness check, regenerating when needed
-        best: _Candidate | None = None
-        avoid: list[str] = []
-        feedback = ""
-        guardrail_issues: list[str] = []
-        for attempt in range(1, self.config.max_regenerations + 2):
-            record.attempts = attempt
-            draft = self.llm.complete_json(
-                RESPONSE_SYSTEM,
-                response_prompt(review_text=review.review_text, star_rating=review.star_rating, reviewer_name=review.reviewer_name,
-                                business_name=review.business_name, business_category=review.business_category, context=context,
-                                guidelines=guidelines, language=language, previous_store=previous_store, previous_brand=previous_brand,
-                                avoid=avoid, feedback=feedback),
-                GeneratedResponse,
-            )
-            text = draft.response.strip()
-            verdict = check_response(text, guidelines, self.config.max_response_chars)
-            if not verdict.passed:
-                guardrail_issues = verdict.issues
-                feedback = "; ".join(verdict.issues)
-                log.info("Review %s attempt %s rejected by guardrails: %s", review.review_id, attempt, feedback)
-                continue
-
-            embedding = self.embedder.embed(text)
-            match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
-            similarity = match.similarity if match else 0.0
-            candidate = _Candidate(text, draft.language or language, draft.contextual_relevance, embedding, similarity)
-            if best is None or candidate.similarity < best.similarity:
-                best = candidate
-            guardrail_issues, feedback = [], ""
-            if similarity <= self.config.uniqueness_threshold:
-                break
-            log.info("Review %s attempt %s too similar (%.2f) to %s reply %s", review.review_id, attempt, similarity, match.scope, match.review_id)  # type: ignore[union-attr]
-            avoid.append(match.response)  # type: ignore[union-attr]
-            feedback = f"too similar (cosine {similarity:.2f}) to an existing reply; threshold is {self.config.uniqueness_threshold}"
+        # 3 + 4. Draft → guardrail check → uniqueness check, regenerating when needed
+        drafting = self._draft(review, context, guidelines, language)
+        record.attempts = drafting.attempts
+        best = drafting.best
 
         # 5. Record the outcome
         notes: list[str] = []
         if best is None:  # every draft failed a guardrail: keep the last draft for a human to edit, never auto-approve
-            record.response, record.language = text, language
-            record.guardrail_status, record.guardrail_notes = "Flagged", "All drafts failed guardrails: " + "; ".join(guardrail_issues)
+            record.response, record.language = drafting.last_text, language
+            record.guardrail_status, record.guardrail_notes = "Flagged", "All drafts failed guardrails: " + "; ".join(drafting.last_issues)
             record.approval_required, record.approval_reason = True, record.guardrail_notes
             record.status, record.error = "Partial", record.guardrail_notes
             return

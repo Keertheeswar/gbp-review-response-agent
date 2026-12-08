@@ -142,6 +142,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 
 ```bash
 pytest        # 57 tests, ~1 s, no model required
+pip install ruff && ruff check .   # lint (config in pyproject.toml)
 ```
 
 ## Input Excel
