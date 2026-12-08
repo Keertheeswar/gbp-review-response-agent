@@ -60,7 +60,7 @@ def brands() -> BrandBook:
 
 @pytest.fixture
 def config() -> EngineConfig:
-    return EngineConfig(uniqueness_threshold=0.85, max_regenerations=2, history_recent_per_scope=3, max_response_chars=400, short_reply_max_chars=200)
+    return EngineConfig(uniqueness_threshold=0.6, max_regenerations=2, history_recent_per_scope=3, max_response_chars=400, short_reply_max_chars=200)
 
 
 @pytest.fixture

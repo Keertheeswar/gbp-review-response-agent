@@ -64,7 +64,8 @@ class Settings:
 class EngineConfig:
     """Tunable behaviour of the generation pipeline (config/settings.yaml)."""
 
-    uniqueness_threshold: float = 0.85  # max allowed cosine similarity to any previous response
+    uniqueness_threshold: float = 0.6  # max allowed combined similarity (cosine + phrase overlap) to any previous response
+    lexical_weight: float = 0.5  # share of the combined similarity that comes from phrase overlap (0 = cosine only)
     max_regenerations: int = 3  # extra attempts when a response is too similar or fails a guardrail
     history_recent_per_scope: int = 5  # previous responses shown to the model per scope (store / brand)
     history_similar_per_review: int = 3  # previous replies most at risk of repetition (hybrid kNN + BM25) shown to the model
@@ -80,6 +81,7 @@ class EngineConfig:
         data = data or {}
         return cls(
             uniqueness_threshold=float(data.get("uniqueness_threshold", cls.uniqueness_threshold)),
+            lexical_weight=float(data.get("lexical_weight", cls.lexical_weight)),
             max_regenerations=int(data.get("max_regenerations", cls.max_regenerations)),
             history_recent_per_scope=int(data.get("history_recent_per_scope", cls.history_recent_per_scope)),
             history_similar_per_review=int(data.get("history_similar_per_review", cls.history_similar_per_review)),

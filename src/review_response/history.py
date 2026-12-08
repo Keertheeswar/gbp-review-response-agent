@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .retrieval import Candidate, most_at_risk
+from .retrieval import Candidate, most_at_risk, trigram_containment
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +53,10 @@ class ResponseRecord:
 class SimilarityMatch:
     review_id: str
     response: str
-    similarity: float
+    similarity: float  # combined: (1 - lexical_weight) * cosine + lexical_weight * phrase overlap
     scope: str  # "store" or "brand"
+    cosine: float = 0.0
+    lexical: float = 0.0
 
 
 _TRANSIENT = {"embedding", "reused"}
@@ -151,27 +153,35 @@ class ResponseHistory:
         return [r["response"] for r in store], [r["response"] for r in brand]
 
     def most_similar(
-        self, embedding: list[float], brand_name: str, location_id: str, exclude_review_id: str = ""
+        self, embedding: list[float], text: str, brand_name: str, location_id: str, exclude_review_id: str = "",
+        lexical_weight: float = 0.5, ignore_phrases: tuple[str, ...] = (),
     ) -> SimilarityMatch | None:
-        """The closest previous response within the same store or brand, by cosine similarity.
+        """The closest previous response within the same store or brand.
 
-        Rows embedded with a different model (different vector length) are ignored, so changing
-        ``LLM_EMBEDDING_MODEL`` degrades gracefully instead of crashing the batch.
+        Similarity combines meaning and wording: ``(1 - w) * cosine(embeddings) + w * trigram containment``.
+        Embeddings alone cannot separate two different replies that share an intent ("glad you enjoyed it,
+        come back soon" scores 0.85+ against any other polite thank-you); phrase overlap is what a reader
+        experiences as repetition, and the embedding part still catches paraphrased templates.
+        ``ignore_phrases`` (sign-off, store name) are removed before the wording comparison because the brand
+        mandates them. Rows embedded with a different model (different vector length) count with their
+        wording only and are reported, so changing ``LLM_EMBEDDING_MODEL`` degrades gracefully.
         """
-        rows = self._scope_rows(brand_name, location_id, exclude_review_id)
         query = np.asarray(embedding, dtype=np.float32)
+        own_text = _strip_phrases(text, ignore_phrases)
         matches, skipped = [], 0
-        for row in rows:
-            if not row["embedding"]:
-                continue
-            stored = np.frombuffer(row["embedding"], dtype=np.float32)
-            if stored.shape != query.shape:
+        for row in self._scope_rows(brand_name, location_id, exclude_review_id):
+            stored = np.frombuffer(row["embedding"], dtype=np.float32) if row["embedding"] else None
+            if stored is None or stored.shape != query.shape:
                 skipped += 1
-                continue
+                cosine = 0.0
+            else:
+                cosine = cosine_similarity(query, stored)
+            lexical = trigram_containment(own_text, _strip_phrases(row["response"], ignore_phrases))
             scope = "store" if location_id and row["location_id"] == location_id else "brand"
-            matches.append(SimilarityMatch(row["review_id"], row["response"], round(cosine_similarity(query, stored), 4), scope))
+            combined = round((1 - lexical_weight) * cosine + lexical_weight * lexical, 4)
+            matches.append(SimilarityMatch(row["review_id"], row["response"], combined, scope, round(cosine, 4), round(lexical, 4)))
         if skipped:
-            log.warning("%s stored replies were embedded with a different model and were skipped in the similarity check", skipped)
+            log.warning("%s stored replies have no comparable embedding (different model); compared by wording only", skipped)
         if not matches:
             return None
         # highest similarity wins; on a tie prefer the same store, then the first review id (rows are ordered)
@@ -197,6 +207,14 @@ class ResponseHistory:
             "ORDER BY review_id",
             [exclude_review_id, location_id, brand_name],
         ).fetchall()
+
+
+def _strip_phrases(text: str, phrases: tuple[str, ...]) -> str:
+    lowered = text.lower()
+    for phrase in phrases:
+        if phrase.strip():
+            lowered = lowered.replace(phrase.strip().lower(), " ")
+    return lowered
 
 
 def _to_sql(value: object) -> object:

@@ -32,17 +32,18 @@ def test_blank_location_id_is_not_treated_as_one_shared_store(history: ResponseH
     history.save(_rec("R2", "dominos reply text", "", "Domino's"))
     store, brand = history.recent_responses("Domino's", "", limit=5)
     assert store == [] and brand == ["dominos reply text"]  # no cross-brand leakage through the empty store id
-    match = history.most_similar(FakeEmbedder().embed("icici reply text"), "Domino's", "")
+    match = history.most_similar(FakeEmbedder().embed("icici reply text"), "icici reply text", "Domino's", "")
     assert match is not None and match.review_id == "R2" and match.scope == "brand"
 
 
-def test_embeddings_of_a_different_dimension_are_skipped(history: ResponseHistory) -> None:
+def test_embeddings_of_a_different_dimension_are_compared_by_wording_only(history: ResponseHistory) -> None:
     history.save(ResponseRecord(review_id="OLD", brand_name="Spice Garden", response="old model reply", embedding=[1.0, 0.0, 0.0], processed_at="1"))
     history.save(_rec("NEW", "new model reply", "loc-1", "Spice Garden"))
-    match = history.most_similar(FakeEmbedder().embed("new model reply"), "Spice Garden", "loc-1")
+    match = history.most_similar(FakeEmbedder().embed("new model reply"), "new model reply", "Spice Garden", "loc-1")
     assert match.review_id == "NEW"
-    history.save(ResponseRecord(review_id="ONLY", brand_name="Brand X", response="x", embedding=[1.0, 0.0], processed_at="1"))
-    assert history.most_similar(FakeEmbedder().embed("anything"), "Brand X", "") is None
+    history.save(ResponseRecord(review_id="ONLY", brand_name="Brand X", response="the very same words here", embedding=[1.0, 0.0], processed_at="1"))
+    match = history.most_similar(FakeEmbedder().embed("the very same words here"), "the very same words here", "Brand X", "")
+    assert match.review_id == "ONLY" and match.cosine == 0.0 and match.lexical == 1.0 and match.similarity == 0.5  # no crash, wording still counts
 
 
 # --- re-running an input file --------------------------------------------------------------------

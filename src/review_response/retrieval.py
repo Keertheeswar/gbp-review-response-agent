@@ -28,6 +28,18 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
+def trigram_containment(a: str, b: str, n: int = 3) -> float:
+    """Share of word n-grams of the shorter text that also occur in the other: phrase reuse, 0..1."""
+    grams_a, grams_b = _ngrams(tokenize(a), n), _ngrams(tokenize(b), n)
+    if not grams_a or not grams_b:
+        return 1.0 if tokenize(a) == tokenize(b) else 0.0
+    return len(grams_a & grams_b) / min(len(grams_a), len(grams_b))
+
+
+def _ngrams(words: list[str], n: int) -> set[tuple[str, ...]]:
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
 def bm25_scores(query: str, documents: list[str], k1: float = 1.5, b: float = 0.75) -> list[float]:
     """Okapi BM25 score of each document for the query (plain implementation, no dependency)."""
     docs = [tokenize(d) for d in documents]

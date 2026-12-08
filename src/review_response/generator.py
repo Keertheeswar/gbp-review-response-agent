@@ -181,7 +181,8 @@ class ResponseGenerator:
                 continue
 
             embedding = self.embedder.embed(outcome.last_text)
-            match = self.history.most_similar(embedding, review.brand_name, review.location_id, exclude_review_id=review.review_id)
+            match = self.history.most_similar(embedding, outcome.last_text, review.brand_name, review.location_id, exclude_review_id=review.review_id,
+                                              lexical_weight=self.config.lexical_weight, ignore_phrases=(guidelines.sign_off, review.business_name))
             similarity = match.similarity if match else 0.0
             candidate = _Candidate(outcome.last_text, draft.contextual_relevance, embedding, similarity)
             if outcome.best is None or candidate.similarity < outcome.best.similarity:
@@ -189,9 +190,11 @@ class ResponseGenerator:
             outcome.last_issues = []
             if match is None or similarity <= self.config.uniqueness_threshold:
                 break
-            log.info("Review %s attempt %s too similar (%.2f) to %s reply %s", review.review_id, attempt, similarity, match.scope, match.review_id)
+            log.info("Review %s attempt %s too similar (%.2f: meaning %.2f, wording %.2f) to %s reply %s",
+                     review.review_id, attempt, similarity, match.cosine, match.lexical, match.scope, match.review_id)
             avoid.append(match.response)
-            feedback = f"too similar (cosine {similarity:.2f}) to an existing reply; threshold is {self.config.uniqueness_threshold}"
+            feedback = (f"too similar to an existing reply (similarity {similarity:.2f}, threshold {self.config.uniqueness_threshold}; "
+                        f"shared wording {match.lexical:.0%}): use different phrases, not just different words")
         return outcome
 
     def _at_risk_replies(self, review: ReviewRow, exclude: set[str]) -> list[str]:

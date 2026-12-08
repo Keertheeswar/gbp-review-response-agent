@@ -54,12 +54,22 @@ def test_most_similar_scopes_and_exclusion(history: ResponseHistory) -> None:
     history.save(_record("R3", "we loved having you here", location_id="loc-9", brand="Domino's"))
     embedding = FakeEmbedder().embed("we loved having you here")
 
-    match = history.most_similar(embedding, "Spice Garden", "loc-1")
-    assert match.similarity == 1.0 and match.scope == "store" and match.review_id == "R1"
-    match = history.most_similar(embedding, "Spice Garden", "loc-1", exclude_review_id="R1")
+    text = "we loved having you here"
+    match = history.most_similar(embedding, text, "Spice Garden", "loc-1")
+    assert match.similarity == 1.0 and match.cosine == 1.0 and match.lexical == 1.0 and match.scope == "store" and match.review_id == "R1"
+    match = history.most_similar(embedding, text, "Spice Garden", "loc-1", exclude_review_id="R1")
     assert match.review_id == "R2" and match.scope == "brand"
-    assert history.most_similar(embedding, "Unknown Brand", "loc-0") is None
-    assert history.most_similar(FakeEmbedder().embed("completely different words entirely"), "Spice Garden", "loc-1").similarity < 0.3
+    assert history.most_similar(embedding, text, "Unknown Brand", "loc-0") is None
+    other = "completely different words entirely"
+    assert history.most_similar(FakeEmbedder().embed(other), other, "Spice Garden", "loc-1").similarity < 0.3
+    # same meaning, different phrasing: wording share is 0 so the combined score is half the cosine
+    paraphrase = "you here loved we having"  # same bag of words → cosine 1.0; no shared trigram
+    match = history.most_similar(FakeEmbedder().embed(paraphrase), paraphrase, "Spice Garden", "loc-1")
+    assert match.cosine == 1.0 and match.lexical == 0.0 and match.similarity == 0.5
+    # mandated phrases are ignored in the wording comparison
+    history.save(_record("R4", "Glad you came. Spice Garden family", location_id="loc-1"))
+    signed = "Lovely to see you. Spice Garden family"
+    assert history.most_similar(FakeEmbedder().embed(signed), signed, "Spice Garden", "loc-1", ignore_phrases=("Spice Garden family",)).lexical == 0.0
 
 
 def test_cosine_similarity_handles_zero_vectors() -> None:

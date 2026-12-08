@@ -1,8 +1,12 @@
 # Pipeline behaviour. All values are optional; defaults are in src/review_response/config.py.
 
-# A new response is regenerated when its cosine similarity to ANY previous response for the same store
-# or the same brand exceeds this value (0..1). Higher = stricter uniqueness requirement is relaxed.
-uniqueness_threshold: 0.85
+# A new response is regenerated when its similarity to ANY previous response for the same store or the
+# same brand exceeds this value (0..1). Similarity = (1 - lexical_weight) * embedding cosine
+# + lexical_weight * word-trigram overlap (sign-off and store name excluded). Calibrated on nomic-embed-text:
+# identical reply 1.0, same template with reworded sentences ~0.65-0.75, different reply with the same
+# intent ~0.45-0.55, unrelated reply ~0.3. Lower = stricter.
+uniqueness_threshold: 0.6
+lexical_weight: 0.5
 
 # Extra generation attempts allowed when a response is too similar or fails a guardrail check.
 max_regenerations: 3

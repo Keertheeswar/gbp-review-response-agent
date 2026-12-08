@@ -35,7 +35,7 @@ def test_duplicate_reply_is_regenerated_until_unique(make_generator, history, re
     # the regeneration prompt shows the store's previous reply and the rejected drafts
     _, last_prompt = llm.prompts[-1]
     assert "PREVIOUS REPLIES PUBLISHED BY THIS STORE" in last_prompt and GOOD in last_prompt
-    assert "TOO SIMILAR" in last_prompt and "too similar (cosine 1.00)" in last_prompt
+    assert "TOO SIMILAR" in last_prompt and "too similar to an existing reply (similarity 0.9" in last_prompt
 
 
 def test_similarity_is_checked_across_other_stores_of_the_brand(make_generator, history, review) -> None:
@@ -52,9 +52,9 @@ def test_best_candidate_is_kept_when_uniqueness_target_is_never_met(make_generat
     generator, _ = make_generator(make_context("Positive"), [GOOD_SAME_WORDS] * 3)  # 1 + 2 regenerations, all identical
     record = generator.generate(replace(review, review_id="RV2"))
     assert record.status == "Success" and record.response == GOOD_SAME_WORDS and record.attempts == 3
-    assert record.uniqueness_score == 0.0
+    assert record.uniqueness_score < 0.1  # same words, same phrases in a different order
     assert record.approval_required and record.approval_status == "Pending"
-    assert record.guardrail_status == "Flagged" and "Uniqueness 0.00 still below target" in record.guardrail_notes
+    assert record.guardrail_status == "Flagged" and "still below target" in record.guardrail_notes
 
 
 def test_guardrail_failure_triggers_regeneration_with_feedback(make_generator, review) -> None:
