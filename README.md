@@ -55,6 +55,7 @@ gbp-review-response-agent/
 ├── eval/golden.yaml             Expected sentiment, routing, language, guardrail and forbidden-content rules per review
 ├── eval/REPORT.md, dashboard.html  Scores of the committed sample run; tests + lint + eval on one page
 ├── scripts/make_sample_input.py · dashboard.py
+├── docs/ENGINEERING_LOG.md      Every defect found during development: symptom, diagnosis, fix, commit
 ├── src/review_response/
 │   ├── config.py      Settings (.env) and EngineConfig (settings.yaml)
 │   ├── llm.py         OpenAI-compatible client: validated JSON completions + embeddings
@@ -398,6 +399,10 @@ step is visible in the git history.
 10. **Final run and lifecycle.** The 19 sample reviews were generated with the final code, approvals were
     applied, replies were published through the mock publisher and exported; the output, report and
     dashboard are committed. The results are in the Evaluation section above.
+11. **Hardening after the final run.** Table-driven test matrices (50 guardrail cases, language and
+    retrieval edge cases) found and fixed four more defects: a prompt-injection false positive, a single
+    Hindi word turning an English review Hindi, Marathi replies failing the script check, and business
+    names in Latin script failing it. `docs/ENGINEERING_LOG.md` lists every defect with its commit.
 
 ## Limitations
 
