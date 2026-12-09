@@ -1,0 +1,28 @@
+Loaded 2 review(s). Model: gemma3:4b, embeddings: nomic-embed-text @ http://localhost:11434/v1
+History: 21 previous replies in /home/keertheeswarp/work/PM_POC/gbp-review-response-agent/data/history.db. Uniqueness threshold: 0.6
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+WARNING review_response.history: 1 stored replies have no comparable embedding (different model); compared by wording only
+INFO review_response.generator: Review RVCLI01 attempt 1 too similar (1.00: meaning 1.00, wording 1.00) to store reply RV002
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+WARNING review_response.history: 1 stored replies have no comparable embedding (different model); compared by wording only
+INFO review_response.generator: Review RVCLI01 attempt 2 too similar (0.80: meaning 0.97, wording 0.63) to store reply RV002
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+WARNING review_response.history: 1 stored replies have no comparable embedding (different model); compared by wording only
+INFO review_response.generator: Review RVCLI01 attempt 3 too similar (0.61: meaning 0.95, wording 0.28) to store reply RV002
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+WARNING review_response.history: 1 stored replies have no comparable embedding (different model); compared by wording only
+INFO review_response.generator: Review RVCLI01 attempt 4 too similar (0.61: meaning 0.97, wording 0.25) to store reply RV002
+[1/2] RVCLI01: Success | Positive | uniqueness 0.39 | guardrail Flagged | approval Pending
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/chat/completions "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://localhost:11434/v1/embeddings "HTTP/1.1 200 OK"
+WARNING review_response.history: 1 stored replies have no comparable embedding (different model); compared by wording only
+[2/2] RVCLI02: Success | Mixed | uniqueness 0.43 | guardrail Passed | approval Pending
+Done. Pending approval: 2, auto-approved: 0, failed: 0, kept from history: 0 -> /tmp/claude-1001/s/044805021596/scratchpad/trace_resp_out.xlsx

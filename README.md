@@ -57,6 +57,7 @@ gbp-review-response-agent/
 ├── scripts/make_sample_input.py · dashboard.py
 ├── docs/ENGINEERING_LOG.md      Every defect found during development: symptom, diagnosis, fix, commit
 ├── docs/PRODUCTION_READINESS.md Security, idempotency, caching, retrieval/reranking, resilience, observability: status and gaps
+├── docs/RUNBOOK.html            Step-by-step setup and run guide with screenshots of the UI lifecycle and real run traces (docs/evidence/)
 ├── .github/workflows/ci.yml     Lint, tests and dependency audit on every push · requirements.lock: tested versions
 ├── src/review_response/
 │   ├── config.py      Settings (.env) and EngineConfig (settings.yaml)
@@ -80,6 +81,8 @@ gbp-review-response-agent/
 ```
 
 ## Setup
+
+A fuller operator's guide with screenshots and logs from a real run is in `docs/RUNBOOK.html` (open it in a browser).
 
 Requires Python 3.10+.
 
