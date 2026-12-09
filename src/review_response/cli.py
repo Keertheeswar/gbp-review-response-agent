@@ -10,6 +10,7 @@ import typer
 
 from .approvals import apply_decision
 from .brands import load_brands
+from .cache import open_cache
 from .config import DEFAULT_BRANDS_PATH, DEFAULT_GOLDEN_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
 from .evaluation import evaluate, load_golden, write_report
 from .excel_io import Decision, read_approvals, read_reviews, write_results
@@ -17,6 +18,7 @@ from .generator import ResponseGenerator
 from .history import ResponseHistory, ResponseRecord
 from .llm import LLMClient
 from .publisher import GBPPublisher, MockPublisher, Publisher, publish_approved
+from .schemas import GeneratedResponse
 
 app = typer.Typer(help="AI Intelligent Review Auto-Response Generation Agent", add_completion=False)
 
@@ -50,7 +52,7 @@ def generate(
     """Generate a unique, guardrail-checked reply for every review in INPUT."""
     settings = Settings.from_env(env_file)
     config = EngineConfig.load(settings_file)
-    llm = LLMClient(settings)
+    llm = LLMClient(settings, cache=open_cache(settings.cache_path, settings.redis_url), uncached=(GeneratedResponse,))  # drafts are never cached
     history = _history(settings, db)
     generator = ResponseGenerator(llm, llm, history, load_brands(brands), config)
     reviews = read_reviews(input)

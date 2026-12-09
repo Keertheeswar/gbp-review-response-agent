@@ -10,6 +10,7 @@ import yaml
 from dotenv import load_dotenv
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CACHE_PATH = PACKAGE_ROOT / "data" / "cache.db"
 DEFAULT_BRANDS_PATH = PACKAGE_ROOT / "config" / "brands.yaml"
 DEFAULT_SETTINGS_PATH = PACKAGE_ROOT / "config" / "settings.yaml"
 DEFAULT_GOLDEN_PATH = PACKAGE_ROOT / "eval" / "golden.yaml"
@@ -29,6 +30,8 @@ class Settings:
     max_tokens: int = 1024  # hard cap per completion: stops a model that fails to close its JSON from running for minutes
     json_mode: str = "object"  # "object": response_format=json_object (default); "schema": grammar-enforced json_schema
     temperature: float = 0.7  # higher than an analysis task: variety is a requirement here
+    cache_path: Path | None = DEFAULT_CACHE_PATH  # exact-match cache of analysis calls and embeddings; None = off
+    redis_url: str = ""  # shared cache for several workers (REDIS_URL); the SQLite file is used when empty
     db_path: Path = DEFAULT_DB_PATH
     gbp_access_token: str = ""
 
@@ -55,6 +58,8 @@ class Settings:
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", cls.max_tokens)),
             json_mode=os.getenv("LLM_JSON_MODE", cls.json_mode).strip().lower(),
             temperature=float(os.getenv("LLM_TEMPERATURE", cls.temperature)),
+            cache_path=None if os.getenv("LLM_CACHE_DB", "").lower() == "off" else Path(os.getenv("LLM_CACHE_DB", str(cls.cache_path))),
+            redis_url=os.getenv("REDIS_URL", ""),
             db_path=Path(os.getenv("HISTORY_DB", str(cls.db_path))),
             gbp_access_token=os.getenv("GBP_ACCESS_TOKEN", ""),
         )

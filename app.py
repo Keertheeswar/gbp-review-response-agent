@@ -8,12 +8,14 @@ import streamlit as st
 
 from review_response.approvals import apply_decision
 from review_response.brands import load_brands
+from review_response.cache import open_cache
 from review_response.config import DEFAULT_BRANDS_PATH, DEFAULT_SETTINGS_PATH, EngineConfig, Settings
 from review_response.excel_io import Decision, read_reviews, results_frame, write_results
 from review_response.generator import ResponseGenerator
 from review_response.history import ResponseHistory
 from review_response.llm import LLMClient
 from review_response.publisher import GBPPublisher, MockPublisher, publish_approved
+from review_response.schemas import GeneratedResponse
 
 st.set_page_config(page_title="Review Auto-Response Agent", page_icon="💬", layout="wide")
 
@@ -29,7 +31,7 @@ def get_history() -> ResponseHistory:
 
 @st.cache_resource
 def get_generator() -> ResponseGenerator:
-    llm = LLMClient(settings)
+    llm = LLMClient(settings, cache=open_cache(settings.cache_path, settings.redis_url), uncached=(GeneratedResponse,))
     return ResponseGenerator(llm, llm, get_history(), brands, config)
 
 

@@ -56,8 +56,11 @@ gbp-review-response-agent/
 ├── eval/REPORT.md, dashboard.html  Scores of the committed sample run; tests + lint + eval on one page
 ├── scripts/make_sample_input.py · dashboard.py
 ├── docs/ENGINEERING_LOG.md      Every defect found during development: symptom, diagnosis, fix, commit
+├── docs/PRODUCTION_READINESS.md Security, idempotency, caching, retrieval/reranking, resilience, observability: status and gaps
+├── .github/workflows/ci.yml     Lint, tests and dependency audit on every push · requirements.lock: tested versions
 ├── src/review_response/
 │   ├── config.py      Settings (.env) and EngineConfig (settings.yaml)
+│   ├── cache.py       Exact-match cache of analysis calls and embeddings (SQLite, or Redis via REDIS_URL); drafts never cached
 │   ├── llm.py         OpenAI-compatible client: validated JSON completions + embeddings
 │   ├── schemas.py     ReviewContext (+ SensitivityFlags), GeneratedResponse
 │   ├── brands.py      BrandBook: defaults merged with per-brand overrides
@@ -73,7 +76,7 @@ gbp-review-response-agent/
 │   ├── excel_io.py    Input parsing and validation, report writing, reading approvals back from Excel
 │   ├── evaluation.py  Golden-set scoring + independent guardrail re-check of every published reply
 │   └── cli.py         generate · approve · reject · apply-approvals · publish · export · list · eval · check
-└── tests/             154 unit tests with a fake LLM and fake embedder (no model needed)
+└── tests/             164 unit tests with a fake LLM and fake embedder (no model needed)
 ```
 
 ## Setup
@@ -149,7 +152,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 ### Tests
 
 ```bash
-pytest        # 154 tests, ~1 s, no model required
+pytest        # 164 tests, ~1 s, no model required
 pip install ruff && ruff check .   # lint (config in pyproject.toml)
 ```
 
@@ -314,7 +317,7 @@ re-checked, and only a passing edit can be approved.
 │ corrective retries, token cap, quote repair,  │  │ config/settings.yaml: thresholds, limits       │
 │ embeddings (nomic-embed-text, 768-d)          │  └────────────────────────────────────────────────┘
 └───────────────────────────────────────────────┘  ┌──────── quality ──────────────────────────────┐
-                                                   │ tests/ (154, FakeLLM + FakeEmbedder)            │
+                                                   │ tests/ (164, FakeLLM + FakeEmbedder)            │
                                                    │ eval/golden.yaml · evaluation.py · dashboard   │
                                                    └────────────────────────────────────────────────┘
 ```
@@ -348,7 +351,7 @@ safe. Every decision is written on the record (`Approval Reason`, `Guardrail Not
 | `approvals.py` | 44 | Apply a human decision, re-check edited text | `test_review_fixes.py` |
 | `rating.py` | 30 | Star-implied sentiment and text-vs-stars mismatch | `test_review_fixes.py` |
 
-Total: about 1,900 lines of source, 154 tests that run in under two seconds, no agent framework.
+Total: about 1,900 lines of source, 164 tests that run in under two seconds, no agent framework.
 
 ## How it was built
 
