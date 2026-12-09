@@ -102,3 +102,15 @@ def test_a_short_old_reply_does_not_taint_every_later_reply() -> None:
     assert trigram_containment("Thank you", "Thank you so much, Priya") == 1.0
 
 
+
+
+def test_exact_duplicate_headers_are_rejected() -> None:
+    import pytest
+
+    frame = pd.DataFrame([["R1", "L1", "B", "X", "Cafe", "Nice", "Great", 5, "Priya", "2026-01-01"]],
+                         columns=["Review ID", "GBP Location ID", "Business Name", "Brand Name", "Business Category", "Review Text", "Review Text", "Star Rating", "Reviewer Name", "Review Date"])
+    buffer = io.BytesIO()
+    frame.to_excel(buffer, index=False)
+    buffer.seek(0)
+    with pytest.raises(ValueError, match="duplicate column header"):
+        read_reviews(buffer)

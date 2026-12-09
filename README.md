@@ -73,7 +73,7 @@ gbp-review-response-agent/
 │   ├── excel_io.py    Input parsing and validation, report writing, reading approvals back from Excel
 │   ├── evaluation.py  Golden-set scoring + independent guardrail re-check of every published reply
 │   └── cli.py         generate · approve · reject · apply-approvals · publish · export · list · eval · check
-└── tests/             142 unit tests with a fake LLM and fake embedder (no model needed)
+└── tests/             154 unit tests with a fake LLM and fake embedder (no model needed)
 ```
 
 ## Setup
@@ -149,7 +149,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 ### Tests
 
 ```bash
-pytest        # 142 tests, ~1 s, no model required
+pytest        # 154 tests, ~1 s, no model required
 pip install ruff && ruff check .   # lint (config in pyproject.toml)
 ```
 
@@ -314,7 +314,7 @@ re-checked, and only a passing edit can be approved.
 │ corrective retries, token cap, quote repair,  │  │ config/settings.yaml: thresholds, limits       │
 │ embeddings (nomic-embed-text, 768-d)          │  └────────────────────────────────────────────────┘
 └───────────────────────────────────────────────┘  ┌──────── quality ──────────────────────────────┐
-                                                   │ tests/ (142, FakeLLM + FakeEmbedder)            │
+                                                   │ tests/ (154, FakeLLM + FakeEmbedder)            │
                                                    │ eval/golden.yaml · evaluation.py · dashboard   │
                                                    └────────────────────────────────────────────────┘
 ```
@@ -348,7 +348,7 @@ safe. Every decision is written on the record (`Approval Reason`, `Guardrail Not
 | `approvals.py` | 44 | Apply a human decision, re-check edited text | `test_review_fixes.py` |
 | `rating.py` | 30 | Star-implied sentiment and text-vs-stars mismatch | `test_review_fixes.py` |
 
-Total: about 1,900 lines of source, 142 tests that run in under two seconds, no agent framework.
+Total: about 1,900 lines of source, 154 tests that run in under two seconds, no agent framework.
 
 ## How it was built
 
@@ -408,6 +408,8 @@ step is visible in the git history.
 
 - `GBPPublisher` is implemented against the documented `reviews.updateReply` endpoint but could not be
   exercised end-to-end: it needs a verified business profile and an OAuth token with `business.manage`.
+- Review IDs are the history key, as they are globally unique in GBP; two brands sharing an id in one
+  database would collide. A human edit that still fails the guardrails stays Pending and is replaced by a re-run.
 - Small local models occasionally slip in a mild generic phrase that is not on the banned list; a larger
   model or a longer banned list tightens this. The embedding and opener checks still force variety.
 - Reply quality in Hindi and Tamil depends on the chat model. `gemma3:4b` writes both acceptably;

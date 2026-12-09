@@ -55,11 +55,12 @@ def _to_row(raw: dict[str, object]) -> ReviewRow:
 
 def _load_sheet(source: str | Path | IO[bytes]) -> pd.DataFrame:
     """Read the first sheet, normalise headers, drop blank rows and validate the Review ID column."""
-    frame = pd.read_excel(source, dtype=str, keep_default_na=False).replace("", pd.NA).dropna(how="all")  # blank rows left by hand-editing are ignored
-    frame.columns = [str(c).strip().lower() for c in frame.columns]
-    duplicate_headers = sorted(c for c, n in Counter(frame.columns).items() if n > 1)
+    raw = pd.read_excel(source, dtype=str, keep_default_na=False, header=None)
+    headers = [str(c).strip().lower() for c in raw.iloc[0]] if len(raw) else []
+    duplicate_headers = sorted(c for c, n in Counter(headers).items() if n > 1 and c)  # pandas would silently rename the second one
     if duplicate_headers:
         raise ValueError(f"duplicate column header(s): {', '.join(duplicate_headers)}")
+    frame = raw.iloc[1:].set_axis(headers, axis=1).replace("", pd.NA).dropna(how="all")  # blank rows left by hand-editing are ignored
     missing = [c for c in REQUIRED_COLUMNS if c not in frame.columns]
     if missing:
         raise ValueError(f"input file is missing required column(s): {', '.join(missing)}")
@@ -67,7 +68,7 @@ def _load_sheet(source: str | Path | IO[bytes]) -> pd.DataFrame:
     ids = [str(v).strip() for v in frame["review_id"]]
     for position, review_id in enumerate(ids):
         if not review_id:
-            raise ValueError(f"row {int(frame.index[position]) + 2} has an empty Review ID")  # +2: header row and 1-based rows
+            raise ValueError(f"row {int(frame.index[position]) + 1} has an empty Review ID")  # index 1 is the first data row: Excel row 2
     duplicate_ids = sorted(i for i, n in Counter(ids).items() if n > 1)
     if duplicate_ids:
         raise ValueError(f"duplicate Review ID(s): {', '.join(duplicate_ids)}")
