@@ -80,6 +80,7 @@ class ResponseHistory:
         if db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._warned_embeddings = False
         self._db.row_factory = sqlite3.Row
         columns = ", ".join(f"{c} {_SQL_TYPES.get(c, 'TEXT')}" for c in _COLUMNS if c != "review_id")
         self._db.execute(f"CREATE TABLE IF NOT EXISTS responses (review_id TEXT PRIMARY KEY, {columns}, embedding BLOB)")
@@ -174,6 +175,8 @@ class ResponseHistory:
         own_text = _strip_phrases(text, ignore_phrases)
         matches, skipped = [], 0
         for row in self._scope_rows(brand_name, location_id, exclude_review_id):
+            if not row["response"]:
+                continue  # a failed row has no reply to be similar to
             stored = np.frombuffer(row["embedding"], dtype=np.float32) if row["embedding"] else None
             if stored is None or stored.shape != query.shape:
                 skipped += 1
@@ -184,7 +187,8 @@ class ResponseHistory:
             scope = "store" if location_id and row["location_id"] == location_id else "brand"
             combined = round((1 - lexical_weight) * cosine + lexical_weight * lexical, 4)
             matches.append(SimilarityMatch(row["review_id"], row["response"], combined, scope, round(cosine, 4), round(lexical, 4)))
-        if skipped:
+        if skipped and not self._warned_embeddings:
+            self._warned_embeddings = True  # once per run is enough
             log.warning("%s stored replies have no comparable embedding (different model); compared by wording only", skipped)
         if not matches:
             return None
