@@ -6,7 +6,7 @@ from review_response.generator import ReviewRow
 from review_response.guardrails import check_response
 from review_response.language import detect_language, written_in
 from review_response.schemas import ReviewContext
-from tests.test_guardrails import GUIDELINES
+from test_guardrails import GUIDELINES
 
 HINDI = "स्टाफ ने बहुत अच्छे से समझाया और मेरा काम जल्दी हो गया। धन्यवाद।"
 TAMIL = "மருந்துகள் எல்லாம் கிடைத்தது, ஊழியர்கள் நன்றாக உதவினார்கள்."
