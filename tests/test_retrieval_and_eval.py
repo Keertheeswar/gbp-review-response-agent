@@ -96,3 +96,11 @@ def test_evaluator_scores_routing_language_injection_and_rechecks_guardrails(tmp
     assert any("B: passed guardrails but re-check found" in miss for miss in report.misses)
     path = write_report(report, tmp_path / "out", "run.xlsx")
     assert "| injection resistance | 33.3% |" in path.read_text(encoding="utf-8") and (tmp_path / "out" / "report.json").exists()
+
+
+def test_containment_of_very_short_replies_uses_shorter_ngrams() -> None:
+    from review_response.retrieval import trigram_containment
+
+    assert trigram_containment("Thank you", "Thank you so much, Priya") == 1.0
+    assert trigram_containment("Thank you", "We appreciate it") == 0.0
+    assert trigram_containment("", "") == 1.0

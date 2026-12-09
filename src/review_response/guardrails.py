@@ -80,8 +80,13 @@ def approval_decision(context: ReviewContext, guidelines: BrandGuidelines, revie
     return bool(reasons), reasons
 
 
-def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "", language: str = "") -> GuardrailVerdict:
-    """Validate a generated reply against the brand rules and the non-negotiable guardrails."""
+def check_response(
+    text: str, guidelines: BrandGuidelines, max_chars: int, review_text: str = "", language: str = "", names: tuple[str, ...] = ()
+) -> GuardrailVerdict:
+    """Validate a generated reply against the brand rules and the non-negotiable guardrails.
+
+    ``names`` (business and brand) may stay in Latin script inside a Hindi or Tamil reply.
+    """
     issues: list[str] = []
     cleaned = text.strip()
     lowered = cleaned.lower()
@@ -92,7 +97,7 @@ def check_response(text: str, guidelines: BrandGuidelines, max_chars: int, revie
         issues.append("copies the customer's review instead of replying to it")
     if len(cleaned) > max_chars:
         issues.append(f"response is {len(cleaned)} characters, limit is {max_chars}")
-    if language and not written_in(cleaned, language):
+    if language and not written_in(cleaned, language, ignore=names):
         issues.append(f"not written in {language}")
     for name in _HONORIFIC_NAME.findall(review_text):
         if name.split()[-1].lower() in lowered:

@@ -65,7 +65,7 @@ def evaluate(results: pd.DataFrame, golden: dict, brands: BrandBook, uniqueness_
         score("status", entry["status"] in str(expected.get("status", "Success")).split("|"), f"status {entry['status']}, expected {expected.get('status', 'Success')}", review_id)
         if reply:
             score("guardrail", entry["guardrail"] in str(expected.get("guardrail", "Passed")).split("|"), f"guardrail {entry['guardrail']}, expected {expected.get('guardrail', 'Passed')}", review_id)
-            verdict = check_response(reply, brands.get(_s(row["Brand Name"])), max_chars, _s(row["Review Text"]), entry["language"])
+            verdict = check_response(reply, brands.get(_s(row["Brand Name"])), max_chars, _s(row["Review Text"]), entry["language"], (_s(row.get("Business Name")), _s(row["Brand Name"])))
             entry["checks"] = verdict.issues
             if verdict.issues and entry["guardrail"] == "Passed":
                 report.misses.append(f"{review_id}: passed guardrails but re-check found: {'; '.join(verdict.issues)}")

@@ -56,3 +56,16 @@ def test_input_language_column_and_brand_override_win_over_the_script(make_gener
     hindi_review = ReviewRow(review_id="RV-HI2", review_text=HINDI, brand_name="ICICI Bank", location_id="loc-madurai", star_rating=5, language="English")
     generator, _ = make_generator(make_context(), ["Glad the branch team could help quickly, Pooja."])
     assert generator.generate(hindi_review).language == "English"
+
+
+def test_a_single_hindi_word_does_not_make_an_english_review_hindi() -> None:
+    assert detect_language("Food was good लेकिन service slow") == ""
+    assert detect_language("बहुत अच्छा Spice Garden") == "Hindi"  # the Latin part is just the store name
+
+
+def test_written_in_ignores_business_names_and_unknown_languages() -> None:
+    tamil_with_store = "நன்றி ரவி. Spice Garden Anna Nagar குழு மகிழ்ச்சி."
+    assert not written_in(tamil_with_store, "Tamil")
+    assert written_in(tamil_with_store, "Tamil", ignore=("Spice Garden Anna Nagar",))
+    assert written_in("आपल्या अभिप्रायाबद्दल धन्यवाद", "Marathi")  # Devanagari, shared with Hindi
+    assert written_in("Merci beaucoup", "French")  # no script table for it: cannot be checked, passes

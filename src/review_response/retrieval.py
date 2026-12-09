@@ -30,9 +30,11 @@ def tokenize(text: str) -> list[str]:
 
 def trigram_containment(a: str, b: str, n: int = 3) -> float:
     """Share of word n-grams of the shorter text that also occur in the other: phrase reuse, 0..1."""
-    grams_a, grams_b = _ngrams(tokenize(a), n), _ngrams(tokenize(b), n)
-    if not grams_a or not grams_b:
-        return 1.0 if tokenize(a) == tokenize(b) else 0.0
+    words_a, words_b = tokenize(a), tokenize(b)
+    n = min(n, len(words_a), len(words_b))  # a two-word reply is compared by its bigram, not ignored
+    if n == 0:
+        return 1.0 if words_a == words_b else 0.0
+    grams_a, grams_b = _ngrams(words_a, n), _ngrams(words_b, n)
     return len(grams_a & grams_b) / min(len(grams_a), len(grams_b))
 
 

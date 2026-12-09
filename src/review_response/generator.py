@@ -178,7 +178,7 @@ class ResponseGenerator:
                 GeneratedResponse,
             )
             outcome.last_text = draft.response.strip()
-            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language)
+            verdict = check_response(outcome.last_text, guidelines, max_chars, review.review_text, language, (review.business_name, review.brand_name))
             if not verdict.passed:
                 outcome.last_issues = verdict.issues
                 feedback = "; ".join(verdict.issues)
