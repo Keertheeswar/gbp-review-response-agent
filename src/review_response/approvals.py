@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .brands import BrandBook
 from .config import EngineConfig
 from .excel_io import Decision
-from .guardrails import check_response
+from .guardrails import check_response, reply_limit
 from .history import ResponseHistory
 
 
@@ -31,7 +31,10 @@ def apply_decision(history: ResponseHistory, decision: Decision, brands: BrandBo
 
     edited = bool(decision.response) and decision.response.strip() != record.response.strip()
     if edited:
-        verdict = check_response(decision.response, brands.get(record.brand_name), config.max_response_chars, record.review_text)
+        verdict = check_response(
+            decision.response, brands.get(record.brand_name), reply_limit(config, record.review_text), record.review_text,
+            record.language, (record.business_name, record.brand_name),
+        )  # the same rules the generator applied, so a human edit cannot weaken them
         history.save_edited_response(record.review_id, decision.response, verdict.passed, "; ".join(verdict.issues))
         record = history.get(record.review_id)  # reload the fresh guardrail state
 
@@ -39,6 +42,9 @@ def apply_decision(history: ResponseHistory, decision: Decision, brands: BrandBo
         reason = record.guardrail_notes or record.error  # type: ignore[union-attr]
         return DecisionResult(decision.review_id, False, f"not approved: reply fails guardrails ({reason}); edit the reply first")
 
-    history.update(decision.review_id, approval_status=decision.status)
+    changes = {"approval_status": decision.status}
+    if decision.status == "Approved" and record.publishing_status == "Failed":  # type: ignore[union-attr]
+        changes.update(publishing_status="Pending", error="")  # a re-approved reply gets another publish attempt
+    history.update(decision.review_id, **changes)
     note = " (reply edited, guardrails re-checked)" if edited else ""
     return DecisionResult(decision.review_id, True, f"{decision.status}{note}")

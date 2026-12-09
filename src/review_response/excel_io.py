@@ -55,7 +55,7 @@ def _to_row(raw: dict[str, object]) -> ReviewRow:
 
 def _load_sheet(source: str | Path | IO[bytes]) -> pd.DataFrame:
     """Read the first sheet, normalise headers, drop blank rows and validate the Review ID column."""
-    frame = pd.read_excel(source, dtype=str).dropna(how="all")  # blank rows left by hand-editing are ignored
+    frame = pd.read_excel(source, dtype=str, keep_default_na=False).replace("", pd.NA).dropna(how="all")  # blank rows left by hand-editing are ignored
     frame.columns = [str(c).strip().lower() for c in frame.columns]
     duplicate_headers = sorted(c for c, n in Counter(frame.columns).items() if n > 1)
     if duplicate_headers:
@@ -117,7 +117,7 @@ class Decision:
 
 def read_approvals(source: str | Path | IO[bytes]) -> list[Decision]:
     """Read Approved / Rejected decisions (and any edited reply text) from an exported report."""
-    frame = pd.read_excel(source, dtype=str).fillna("")
+    frame = pd.read_excel(source, dtype=str, keep_default_na=False)
     frame.columns = [str(c).strip().lower() for c in frame.columns]
     if "review id" not in frame.columns or "approval status" not in frame.columns:
         raise ValueError("approval file needs 'Review ID' and 'Approval Status' columns")

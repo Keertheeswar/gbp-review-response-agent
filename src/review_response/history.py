@@ -83,6 +83,9 @@ class ResponseHistory:
         self._db.row_factory = sqlite3.Row
         columns = ", ".join(f"{c} {_SQL_TYPES.get(c, 'TEXT')}" for c in _COLUMNS if c != "review_id")
         self._db.execute(f"CREATE TABLE IF NOT EXISTS responses (review_id TEXT PRIMARY KEY, {columns}, embedding BLOB)")
+        existing = {row["name"] for row in self._db.execute("PRAGMA table_info(responses)")}
+        for column in [c for c in _COLUMNS if c not in existing]:  # a history.db from an older version: add what is missing
+            self._db.execute(f"ALTER TABLE responses ADD COLUMN {column} {_SQL_TYPES.get(column, 'TEXT')}")
         self._db.execute("CREATE INDEX IF NOT EXISTS idx_brand ON responses (brand_name)")
         self._db.commit()
 
@@ -135,20 +138,21 @@ class ResponseHistory:
     def count(self) -> int:
         return int(self._db.execute("SELECT COUNT(*) FROM responses").fetchone()[0])
 
-    def recent_responses(self, brand_name: str, location_id: str, limit: int) -> tuple[list[str], list[str]]:
+    def recent_responses(self, brand_name: str, location_id: str, limit: int, exclude_review_id: str = "") -> tuple[list[str], list[str]]:
         """Most recent response texts for (this store, other stores of the same brand).
 
-        A blank location id means "unknown store": no store scope, only the brand scope.
+        A blank location id means "unknown store": no store scope, only the brand scope. The review's own
+        earlier reply (a re-run) is excluded: it is being replaced, not avoided.
         """
         store = self._db.execute(
             "SELECT response FROM responses WHERE location_id = ? AND location_id <> '' AND response <> '' "
-            "ORDER BY processed_at DESC LIMIT ?",
-            [location_id, limit],
+            "AND review_id <> ? ORDER BY processed_at DESC LIMIT ?",
+            [location_id, exclude_review_id, limit],
         ).fetchall()
         brand = self._db.execute(
             "SELECT response FROM responses WHERE lower(brand_name) = lower(?) AND brand_name <> '' "
-            "AND (location_id <> ? OR location_id = '') AND response <> '' ORDER BY processed_at DESC LIMIT ?",
-            [brand_name, location_id, limit],
+            "AND (location_id <> ? OR location_id = '') AND response <> '' AND review_id <> ? ORDER BY processed_at DESC LIMIT ?",
+            [brand_name, location_id, exclude_review_id, limit],
         ).fetchall()
         return [r["response"] for r in store], [r["response"] for r in brand]
 

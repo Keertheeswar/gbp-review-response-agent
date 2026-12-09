@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from .brands import BrandGuidelines
+from .config import EngineConfig
 from .language import written_in
 from .schemas import ReviewContext
 
@@ -15,7 +16,7 @@ PROMISE_PATTERNS = [
     r"\breimburs\w*",
     r"\bcompensat\w*",
     r"\b(?:full|partial)\s+credit\b",
-    r"(?<!feel\s)\bfree\b(?!\s+(?:to|from)\b)",  # "free slice", "free of charge"; not "feel free to"
+    r"(?<!feel\s)(?<!-)\bfree\b(?!\s+(?:to|from)\b)",  # "free slice", "free of charge"; not "feel free to", "hassle-free"
     r"\bon\s+the\s+house\b",
     r"\b(?:is|are|'s)\s+on\s+us\b",
     r"\bmake\s+it\s+up\s+to\s+you\b",
@@ -29,7 +30,7 @@ PROMISE_PATTERNS = [
 ]
 # Replies must never argue or blame the customer.
 ARGUMENTATIVE_PATTERNS = [
-    r"\byou\s+are\s+(?:wrong|mistaken|lying)\b",
+    r"\byou(?:\s+are|'re)\s+(?:wrong|mistaken|lying)\b",
     r"\bthat(?:'s|\s+is)\s+not\s+true\b",
     r"\bwe\s+disagree\b",
     r"\bnot\s+our\s+fault\b",
@@ -39,7 +40,7 @@ ARGUMENTATIVE_PATTERNS = [
 ]
 # Replies must never expose contact details or identifiers (confidential information).
 PERSONAL_DATA_PATTERNS = [
-    r"(?=(?:\D*\d){10,})\+?\d[\d\s\-()]{8,}\d",  # phone-like: at least 10 digits, so dates (8 digits) do not match
+    r"\+?\d[\d\s.\-‐-―()]{8,}\d",  # phone-like run; kept only when it holds 10+ digits (see _matches), so dates do not match
     r"[\w.+-]+@[\w-]+\.[\w.]+",  # email
     r"\b(?:account|a/c|acct|card|policy|loan|patient|order|ticket|customer|reference|ref|complaint)\s*(?:id|no\.?|number|#)\s*[:\-]?\s*\w*\d{3,}",
     r"\b\d{5,}\b",  # any other long number: an ID, a bill amount, an OTP
@@ -89,7 +90,7 @@ def check_response(
     """
     issues: list[str] = []
     cleaned = text.strip()
-    lowered = cleaned.lower()
+    lowered = cleaned.lower().replace("\u2019", "'")  # models write "we’ll"; the patterns use the plain apostrophe
 
     if not cleaned:
         return GuardrailVerdict(False, ["empty response"])
@@ -100,7 +101,10 @@ def check_response(
     if language and not written_in(cleaned, language, ignore=names):
         issues.append(f"not written in {language}")
     for name in _HONORIFIC_NAME.findall(review_text):
-        if name.split()[-1].lower() in lowered:
+        surname = name.split()[-1].lower()
+        if any(surname in n.lower() for n in names if n):
+            continue  # "Dr. Lal PathLabs" is the business, not a third party
+        if re.search(rf"\b{re.escape(surname)}\b", lowered):
             issues.append(f"repeats a third party's name from the review: '{name}'")
 
     for phrase in guidelines.banned_phrases:
@@ -110,6 +114,13 @@ def check_response(
     issues += [f"argues with the customer: '{m}'" for m in _matches(ARGUMENTATIVE_PATTERNS, lowered)]
     issues += [f"contains contact details or identifiers: '{m}'" for m in _matches(PERSONAL_DATA_PATTERNS, cleaned)]
     return GuardrailVerdict(not issues, issues)
+
+
+def reply_limit(config: EngineConfig, review_text: str) -> int:
+    """Short reviews ("Good", "Nice service") get a short reply; everything else the configured hard limit."""
+    if len(review_text.split()) <= config.short_review_words:
+        return min(config.max_response_chars, config.short_reply_max_chars)
+    return config.max_response_chars
 
 
 def opener(text: str, words: int = 3) -> str:
@@ -129,7 +140,9 @@ def _echoes(reply_lower: str, review_text: str) -> bool:
 def _matches(patterns: list[str], text: str) -> list[str]:
     found: list[str] = []
     for pattern in patterns:
-        match = re.search(pattern, text, flags=re.IGNORECASE)
-        if match:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            if pattern is PERSONAL_DATA_PATTERNS[0] and sum(c.isdigit() for c in match.group(0)) < 10:
+                continue  # a date or a table number, not a phone number
             found.append(match.group(0).strip())
+            break
     return found

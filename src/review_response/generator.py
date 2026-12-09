@@ -10,7 +10,7 @@ from typing import get_args
 
 from .brands import BrandBook, BrandGuidelines
 from .config import EngineConfig
-from .guardrails import approval_decision, check_response, opener
+from .guardrails import approval_decision, check_response, opener, reply_limit
 from .history import ResponseHistory, ResponseRecord
 from .language import detect_language
 from .llm import Embedder, JsonLLM
@@ -158,12 +158,12 @@ class ResponseGenerator:
     def _draft(self, review: ReviewRow, context: ReviewContext, guidelines: BrandGuidelines, language: str) -> _Drafting:
         """Steps 3-4: show the model previous replies, then draft until a reply passes the guardrails
         and is dissimilar enough from store/brand history (bounded by ``max_regenerations``)."""
-        previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope)
+        previous_store, previous_brand = self.history.recent_responses(review.brand_name, review.location_id, self.config.history_recent_per_scope, exclude_review_id=review.review_id)
         at_risk = self._at_risk_replies(review, exclude=set(previous_store) | set(previous_brand))
         shown = previous_store + previous_brand + at_risk
         used_openers = sorted({opener(text) for text in shown if opener(text)})
         used_vocabulary = [v for v in guidelines.vocabulary if any(v.lower() in text.lower() for text in shown)]
-        max_chars = self._reply_limit(review.review_text)
+        max_chars = reply_limit(self.config, review.review_text)
         outcome = _Drafting()
         avoid: list[str] = []
         feedback = ""
@@ -216,12 +216,6 @@ class ResponseGenerator:
         found = self.history.at_risk_responses(review.review_text, query, review.brand_name, review.location_id,
                                                self.config.history_similar_per_review, exclude_review_id=review.review_id)
         return [text for text in found if text not in exclude]  # already shown as "recent": do not repeat the quote
-
-    def _reply_limit(self, review_text: str) -> int:
-        """Short reviews ("Good", "Nice service") get a short reply; everything else the configured hard limit."""
-        if len(review_text.split()) <= self.config.short_review_words:
-            return min(self.config.max_response_chars, self.config.short_reply_max_chars)
-        return self.config.max_response_chars
 
     def _run(self, review: ReviewRow, record: ResponseRecord) -> None:
         guidelines = self.brands.get(review.brand_name)

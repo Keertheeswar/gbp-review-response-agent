@@ -77,7 +77,7 @@ with queue_tab:
             left.markdown(f"> {r.review_text or '_(star rating only)_'}")
             edited = left.text_area(
                 f"Reply ({r.language}, uniqueness {r.uniqueness_score if r.uniqueness_score is not None else '-'}) — edit if needed",
-                r.response, key=f"t-{r.review_id}", height=110,
+                r.response, key=f"t-{r.review_id}-{hash(r.response)}", height=110,
             )
             if r.approval_reason:
                 left.caption(f"Why it needs review: {r.approval_reason}")
