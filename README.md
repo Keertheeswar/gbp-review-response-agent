@@ -73,7 +73,7 @@ gbp-review-response-agent/
 │   ├── excel_io.py    Input parsing and validation, report writing, reading approvals back from Excel
 │   ├── evaluation.py  Golden-set scoring + independent guardrail re-check of every published reply
 │   └── cli.py         generate · approve · reject · apply-approvals · publish · export · list · eval · check
-└── tests/             89 unit tests with a fake LLM and fake embedder (no model needed)
+└── tests/             142 unit tests with a fake LLM and fake embedder (no model needed)
 ```
 
 ## Setup
@@ -149,7 +149,7 @@ review-response export  --output history.xlsx [--approval-status Pending]
 ### Tests
 
 ```bash
-pytest        # 89 tests, ~1 s, no model required
+pytest        # 142 tests, ~1 s, no model required
 pip install ruff && ruff check .   # lint (config in pyproject.toml)
 ```
 
@@ -314,7 +314,7 @@ re-checked, and only a passing edit can be approved.
 │ corrective retries, token cap, quote repair,  │  │ config/settings.yaml: thresholds, limits       │
 │ embeddings (nomic-embed-text, 768-d)          │  └────────────────────────────────────────────────┘
 └───────────────────────────────────────────────┘  ┌──────── quality ──────────────────────────────┐
-                                                   │ tests/ (89, FakeLLM + FakeEmbedder)            │
+                                                   │ tests/ (142, FakeLLM + FakeEmbedder)            │
                                                    │ eval/golden.yaml · evaluation.py · dashboard   │
                                                    └────────────────────────────────────────────────┘
 ```
@@ -336,7 +336,7 @@ safe. Every decision is written on the record (`Approval Reason`, `Guardrail Not
 | `cli.py` | 209 | All commands, including the approval round-trip and `eval` | smoke-tested in the live runs |
 | `llm.py` | 195 | Client, JSON modes, token cap, example shape, quote repair, embeddings | `test_llm.py` (14) |
 | `excel_io.py` | 143 | Input validation, report writer, approvals read-back, formula-safe cells | `test_excel_and_publish.py` (6) |
-| `guardrails.py` | 130 | Approval rules, injection detector, response checks (promises, PII, language, names, length) | `test_guardrails.py` (14) |
+| `guardrails.py` | 130 | Approval rules, injection detector, response checks (promises, PII, language, names, length) | `test_guardrails.py` (14), `test_guardrail_matrix.py` (50) |
 | `evaluation.py` | 129 | Golden-set scoring plus an independent guardrail re-check of every published reply | `test_retrieval_and_eval.py` |
 | `prompts.py` | 111 | Analysis prompt; response prompt with brand book, history, at-risk replies, openers, feedback | through generator tests |
 | `retrieval.py` | 95 | Tokeniser, trigram containment, BM25, embedding kNN, reciprocal rank fusion | `test_retrieval_and_eval.py` (6) |
@@ -348,7 +348,7 @@ safe. Every decision is written on the record (`Approval Reason`, `Guardrail Not
 | `approvals.py` | 44 | Apply a human decision, re-check edited text | `test_review_fixes.py` |
 | `rating.py` | 30 | Star-implied sentiment and text-vs-stars mismatch | `test_review_fixes.py` |
 
-Total: about 1,900 lines of source, 89 tests that run in under a second, no agent framework.
+Total: about 1,900 lines of source, 142 tests that run in under two seconds, no agent framework.
 
 ## How it was built
 
