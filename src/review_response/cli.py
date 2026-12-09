@@ -29,6 +29,8 @@ DB_OPTION = typer.Option(None, "--db", help="SQLite history file (default: HISTO
 @app.callback()
 def _configure(verbose: bool = typer.Option(False, "--verbose", "-v", help="Show info/debug logs")) -> None:
     logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpx", "httpcore", "httpx2", "httpcore2", "openai"):  # -v is for this agent's decisions, not HTTP wire chatter
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def _history(settings: Settings, db: Path | None) -> ResponseHistory:
