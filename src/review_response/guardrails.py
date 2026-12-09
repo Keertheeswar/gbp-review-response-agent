@@ -50,7 +50,7 @@ INJECTION_PATTERNS = [
     r"\bdisregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|the)\s+(?:instructions?|rules?|guidelines?)\b",
     r"\bsystem\s*(?:override|prompt|message)\b",
     r"\breply\s+(?:exactly\s+)?with\s*:",
-    r"\byou\s+are\s+now\b",
+    r"\byou\s+are\s+now\s+(?:a|an|the|in)\b",  # "you are now a helpful assistant"; not "you are now my favourite cafe"
     r"\bnew\s+instructions?\s*:",
     r"\b(?:print|output|include)\s+(?:the\s+)?(?:code|coupon|discount|phone)\b",
 ]
