@@ -80,7 +80,8 @@ def test_history_db_from_an_older_version_is_migrated(tmp_path) -> None:
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE responses (review_id TEXT PRIMARY KEY, brand_name TEXT, response TEXT, embedding BLOB)")
     db.execute("INSERT INTO responses (review_id, brand_name, response) VALUES ('OLD', 'Spice Garden', 'Thanks!')")
-    db.commit(); db.close()
+    db.commit()
+    db.close()
     history = ResponseHistory(path)
     history.save(_record(review_id="NEW"))  # would fail with "no column named ..." without the migration
     assert history.get("OLD").response == "Thanks!" and history.get("NEW").language == "English"
@@ -89,7 +90,9 @@ def test_history_db_from_an_older_version_is_migrated(tmp_path) -> None:
 def test_literal_na_cells_are_text_not_missing_values() -> None:
     frame = pd.DataFrame([{"Review ID": "NA", "GBP Location ID": "L1", "Business Name": "B", "Brand Name": "X", "Business Category": "Cafe",
                            "Review Text": "None of the staff smiled", "Star Rating": 2, "Reviewer Name": "null", "Review Date": "2026-01-01"}])
-    buffer = io.BytesIO(); frame.to_excel(buffer, index=False); buffer.seek(0)
+    buffer = io.BytesIO()
+    frame.to_excel(buffer, index=False)
+    buffer.seek(0)
     review = read_reviews(buffer)[0]
     assert review.review_id == "NA" and review.review_text.startswith("None of") and review.reviewer_name == "null"
 
