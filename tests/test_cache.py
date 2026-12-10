@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import BaseModel
 
@@ -96,7 +98,8 @@ def test_redis_backend_and_open_cache(tmp_path) -> None:
 def test_settings_can_switch_the_cache_off(monkeypatch) -> None:
     monkeypatch.setenv("LLM_CACHE_DB", "off")
     assert Settings.from_env().cache_path is None
-    monkeypatch.setenv("LLM_CACHE_DB", "/tmp/x.db")
+    monkeypatch.setenv("LLM_CACHE_DB", "custom/x.db")
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     settings = Settings.from_env()
-    assert str(settings.cache_path) == "/tmp/x.db" and settings.redis_url.startswith("redis://")
+    assert settings.cache_path == Path("custom/x.db")  # Path, not str: separators differ on Windows
+    assert settings.redis_url.startswith("redis://")
